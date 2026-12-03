@@ -523,6 +523,25 @@ export default function AdminPersonalizedPush() {
               />
             </div>
             <div className="flex gap-2 flex-wrap">
+              {[
+                { key: "push", label: `📱 Push (${drafts.filter(r => (r.channel || "push") === "push").length})` },
+                { key: "whatsapp", label: `💬 WhatsApp (${drafts.filter(r => r.channel === "whatsapp").length})` },
+                { key: "all", label: "All channels" },
+              ].map(f => (
+                <button
+                  key={f.key}
+                  onClick={() => setChannelFilter(f.key)}
+                  className={`text-xs px-3 py-1.5 rounded-full border font-semibold transition-colors ${
+                    channelFilter === f.key
+                      ? "bg-[#5C4A3A] text-white border-[#5C4A3A]"
+                      : "bg-white text-[#5C4A3A] border-[#E8DED8] hover:border-[#5C4A3A]"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2 flex-wrap">
               {SEGMENT_FILTERS.map(f => (
                 <button
                   key={f.key}
