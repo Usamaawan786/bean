@@ -174,7 +174,7 @@ Deno.serve(async (req) => {
     const billToEmail = {};
     for (const a of acts) {
       const em = (a.user_email || "").toLowerCase();
-      if (!em || !reachable.has(em)) continue;
+      if (!em) continue;
       const p = prof[em] || (prof[em] = { visits: 0, spend: 0, last: 0, hours: [], items: {} });
       const ts = a.created_date ? new Date(a.created_date).getTime() : 0;
       if (ts > p.last) p.last = ts;
@@ -227,10 +227,27 @@ Deno.serve(async (req) => {
       existing.filter(r => r.status === "approved" && !staleIds.has(r.id)).map(r => (r.customer_email || "").toLowerCase())
     );
 
-    // ── 6. Build one message per reachable customer ─────────────────────────
+    // ── 6. Audience: push for app users, WhatsApp for everyone else ────────
+    // WhatsApp only for customers who can't get a push, have a valid Pakistani
+    // mobile, and don't share that number with a push recipient.
+    const isPkMobile = (ph) => /^03\d{9}$/.test(ph);
+    const pushPhones = new Set([...reachable].map(e => normPhone(custMap[e]?.phone)).filter(isPkMobile));
+    const waCandidates = [];
+    const waSeenPhones = new Set();
+    let waNoPhone = 0;
+    for (const c of customers) {
+      const em = (c.user_email || "").toLowerCase();
+      if (!em || reachable.has(em) || excluded.has(em) || em.endsWith("@base44.com") || em.includes("funnellancers")) continue;
+      const ph = normPhone(c.phone);
+      if (!isPkMobile(ph)) { waNoPhone++; continue; }
+      if (pushPhones.has(ph)) continue;
+      waCandidates.push(em);
+    }
+    const audience = [...[...reachable].map(e => ({ email: e, channel: "push" })), ...waCandidates.map(e => ({ email: e, channel: "whatsapp" }))];
+
     const out = [];
-    const skippedReasons = { recently_sent: 0, already_approved: 0, visited_last_12h: 0, no_customer_record: 0 };
-    for (const email of reachable) {
+    const skippedReasons = { recently_sent: 0, already_approved: 0, visited_last_12h: 0, no_customer_record: 0, whatsapp_no_valid_phone: waNoPhone };
+    for (const { email, channel } of audience) {
       if (recentlySent.has(email)) { skippedReasons.recently_sent++; continue; }
       if (approvedEmails.has(email)) { skippedReasons.already_approved++; continue; }
       const c = custMap[email];
@@ -252,6 +269,9 @@ Deno.serve(async (req) => {
       first = tidyName(first);
       const fit = (withName: string, withoutName: string) =>
         (first && withName.length <= TITLE_MAX) ? withName : withoutName;
+      const hi = first || "there";
+      let wa = "";                       // WhatsApp message text (channel = whatsapp)
+      let template_params: string[] = []; // values for the approved WhatsApp template
       const bal = Math.max(0, Math.floor(Number(c.points_balance) || 0));
       const daysSince = p.last ? Math.floor((now - p.last) / 86400000) : null;
 
@@ -301,6 +321,8 @@ Deno.serve(async (req) => {
             ? `${bal} points banked. Redeem in the app 🎁`
             : `It's waiting. Redeem your ${bal} points in the app 🎁`;
         offer_hook = `Free ${pick.name} (${pick.points_required} pts)`;
+        template_params = [hi, String(bal), pretty(pick.name)];
+        wa = `Hi ${hi}! You have ${bal} Bean points, enough for a free ${pretty(pick.name)} ${em}\nOpen the Bean app → Rewards → Redeem, and show the code at the counter.`;
       } else if (bal >= 70) {
         // 2. points_gap
         tactic = "points_gap";
@@ -317,6 +339,8 @@ Deno.serve(async (req) => {
         title = fit(`${first}, ${pts} to a free ${pretty(pick.name)}`, `${ptsShort} to a free ${pretty(pick.name)}`);
         body = `One visit does it. Scan your bill to collect ☕`;
         offer_hook = `${need} pts to free ${pick.name}`;
+        template_params = [hi, String(need), pretty(pick.name)];
+        wa = `Hi ${hi}! You're ${pts} away from a free ${pretty(pick.name)} ☕\nOne visit does it: just scan the QR on your Bean bill within 3 hours.`;
         deep_link = "/Home";
       } else if (daysSince !== null && daysSince > WINBACK_AFTER_DAYS) {
         // 3. winback_voucher (real voucher issued at send time)
@@ -326,6 +350,8 @@ Deno.serve(async (req) => {
         body = `${WINBACK_PCT}% off your next visit. Code {VOUCHER_CODE} (${WINBACK_VALID_DAYS} days)`;
         offer_hook = `${WINBACK_PCT}% voucher (issued on send)`;
         urgency = `Valid ${WINBACK_VALID_DAYS} days`;
+        template_params = [hi, "{VOUCHER_CODE}"];
+        wa = `Hi ${hi}, we miss you at Bean! 👀\nHere's ${WINBACK_PCT}% off your next visit with code {VOUCHER_CODE}, valid for ${WINBACK_VALID_DAYS} days. Just show it at the counter.`;
         deep_link = "/Home";
       } else if (p.visits === 0) {
         // 4. first_scan
@@ -335,6 +361,8 @@ Deno.serve(async (req) => {
           ? fit(`${first}, you have ${bal} free points 🎁`, `You have ${bal} free points 🎁`)
           : fit(`Start earning at Bean, ${first} 🎁`, `Start earning at Bean 🎁`);
         body = `Scan your next bill. ${defaultReward.points_required} points = a free coffee ☕`;
+        template_params = [hi, String(bal)];
+        wa = `Hi ${hi}! You have ${bal} free Bean points 🎁\nScan the QR on your next Bean bill to add more. ${defaultReward.points_required} points = a free coffee ☕`;
         deep_link = "/Home";
       } else {
         // 5. habit_reminder
@@ -346,10 +374,16 @@ Deno.serve(async (req) => {
           : fit(`Craving a ${item}, ${first}?`, `Craving a ${item}?`);
         body = HABIT_LINE;
         deep_link = "/Home";
+        template_params = [hi, item];
+        wa = `Hi ${hi}! Craving a ${item}? ☕\nWe're open till 2am at Bahria Phase 7. Come say hi!`;
       }
+      if (channel === "whatsapp") body = wa;
 
       out.push({
         _phone: normPhone(c.phone),
+        channel,
+        phone: normPhone(c.phone) || null,
+        template_params,
         customer_email: email,
         customer_name: displayName || email,
         segment, tactic,
@@ -378,8 +412,10 @@ Deno.serve(async (req) => {
     for (const r of out) {
       if (!r._phone || r._phone.length < 10) continue;
       const cur = bestByPhone.get(r._phone);
-      const better = !cur || TACTIC_RANK[r.tactic] < TACTIC_RANK[cur.tactic] ||
-        (TACTIC_RANK[r.tactic] === TACTIC_RANK[cur.tactic] && (r.points_balance || 0) > (cur.points_balance || 0));
+      // a push always beats a WhatsApp for the same person
+      const better = !cur || (r.channel === "push" && cur.channel !== "push") ||
+        (r.channel === cur.channel && TACTIC_RANK[r.tactic] < TACTIC_RANK[cur.tactic]) ||
+        (r.channel === cur.channel && TACTIC_RANK[r.tactic] === TACTIC_RANK[cur.tactic] && (r.points_balance || 0) > (cur.points_balance || 0));
       if (better) bestByPhone.set(r._phone, r);
     }
     const finalOut = out.filter(r => {
@@ -405,9 +441,14 @@ Deno.serve(async (req) => {
 
     const byTactic = out.reduce((a, r) => (a[r.tactic] = (a[r.tactic] || 0) + 1, a), {});
     const bySegment = out.reduce((a, r) => (a[r.segment] = (a[r.segment] || 0) + 1, a), {});
+    const byChannel = out.reduce((a, r) => {
+      const k = r.channel; a[k] = a[k] || { total: 0 };
+      a[k].total++; a[k][r.tactic] = (a[k][r.tactic] || 0) + 1; return a;
+    }, {});
     return Response.json({
       success: true,
       generated: out.length,
+      byChannel,
       reachable: reachable.size,
       staleApprovedRetired: staleApproved.length,
       skipped: skippedReasons,
