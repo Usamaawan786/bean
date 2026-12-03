@@ -54,7 +54,11 @@ async function ghl(key, method, path, body) {
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
-    const user = await base44.auth.me();
+    // Server-side batch runs (no browser session) authenticate with a one-off
+    // secret key instead of an admin login. Remove CAMPAIGN_RUN_KEY when done.
+    const runKey = Deno.env.get('CAMPAIGN_RUN_KEY');
+    const keyOk = !!runKey && req.headers.get('x-run-key') === runKey;
+    const user = keyOk ? { email: 'campaign-runner@bean', role: 'admin' } : await base44.auth.me().catch(() => null);
     if (!user || (user.role !== 'admin' && user.role !== 'super_admin')) {
       return Response.json({ error: 'Forbidden: admin access required' }, { status: 403 });
     }
