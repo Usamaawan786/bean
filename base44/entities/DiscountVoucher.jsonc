@@ -80,6 +80,15 @@
       "type": "string",
       "format": "date-time",
       "description": "When the voucher was voided"
+    },
+    "valid_from": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Earliest moment the voucher can be honoured (campaign vouchers, e.g. 'from 3pm'). Empty = valid immediately."
+    },
+    "campaign": {
+      "type": "string",
+      "description": "Marketing campaign that issued this voucher (e.g. wa_fri20_2026_12_04, push_winback)"
     }
   },
   "required": [
