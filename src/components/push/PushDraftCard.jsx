@@ -12,6 +12,11 @@ const SEGMENT_STYLE = {
 };
 
 export const TACTIC_STYLE = {
+  reward_ready: { label: "Reward Ready", color: "bg-emerald-100 text-emerald-700 border-emerald-200", icon: "🎁" },
+  points_gap: { label: "Points Gap", color: "bg-teal-100 text-teal-700 border-teal-200", icon: "🎯" },
+  winback_voucher: { label: "Win-Back Voucher", color: "bg-rose-100 text-rose-700 border-rose-200", icon: "🎟️" },
+  first_scan: { label: "First Scan", color: "bg-sky-100 text-sky-700 border-sky-200", icon: "📲" },
+  habit_reminder: { label: "Habit Reminder", color: "bg-blue-100 text-blue-700 border-blue-200", icon: "⏰" },
   streak_saver: { label: "Streak Saver", color: "bg-orange-100 text-orange-700 border-orange-200", icon: "🔥" },
   winback_coupon: { label: "Win-Back Coupon", color: "bg-rose-100 text-rose-700 border-rose-200", icon: "🎁" },
   tier_vip: { label: "Tier VIP", color: "bg-purple-100 text-purple-700 border-purple-200", icon: "✨" },
