@@ -85,10 +85,14 @@ const pretty = (name) => {
 const NOT_A_FAVOURITE = /water|extra|add[ -]?on|shot|syrup|sauce|takeaway|packing|delivery|service|bag/i;
 
 const DAYPART_LINE = {
-  morning: "Breakfast is on from 8am. See you this morning?",
-  afternoon: "Perfect afternoon for it. See you at Bean?",
-  evening: "We're open till 2am. See you tonight?",
+  morning: "Breakfast from 8am. See you soon ☕",
+  afternoon: "See you at Bean this afternoon? ☕",
+  evening: "Open till 2am. See you tonight? ☕",
 };
+
+// Lock-screen friendly: titles ≤ 40 chars, otherwise fall back to the
+// shorter version (no name). Bodies are written to stay under ~60 chars.
+const TITLE_MAX = 40;
 
 Deno.serve(async (req) => {
   try {
@@ -208,7 +212,9 @@ Deno.serve(async (req) => {
       if (p.last && now - p.last < 12 * 3600000) { skippedReasons.visited_last_12h++; continue; }
 
       const displayName = (c.display_name && !/^\d+$/.test(c.display_name.trim())) ? c.display_name.trim() : "";
-      const first = displayName ? displayName.split(" ")[0] : "there";
+      const first = displayName ? displayName.split(" ")[0] : "";
+      const fit = (withName: string, withoutName: string) =>
+        (first && withName.length <= TITLE_MAX) ? withName : withoutName;
       const bal = Math.max(0, Math.floor(Number(c.points_balance) || 0));
       const daysSince = p.last ? Math.floor((now - p.last) / 86400000) : null;
 
@@ -245,10 +251,10 @@ Deno.serve(async (req) => {
           : (affordable.find(r => r.id === defaultReward.id) || affordable[affordable.length - 1]);
         target_reward = pick.name;
         const coffees = Math.floor(bal / cheapest.points_required);
-        title = `${first !== "there" ? first + ", your" : "Your"} free ${pretty(pick.name)} is waiting ☕`;
+        title = fit(`${first}, your free ${pretty(pick.name)} is waiting ☕`, `Your free ${pretty(pick.name)} is waiting ☕`);
         body = coffees >= 2
-          ? `You've got ${bal} points banked, that's ${coffees} free coffees. Start with a free ${pretty(pick.name)}: open Rewards, tap Redeem and show the code at the counter.`
-          : `You've got ${bal} points, enough for a free ${pretty(pick.name)} on us. Open Rewards, tap Redeem and show the code at the counter.`;
+          ? `${bal} points = ${coffees} free coffees. Redeem in the app 🎁`
+          : `You've got ${bal} points. Redeem in the app 🎁`;
         offer_hook = `Free ${pick.name} (${pick.points_required} pts)`;
       } else if (bal >= 70) {
         // 2. points_gap
@@ -256,18 +262,17 @@ Deno.serve(async (req) => {
         const pick = (favReward && favReward.points_required - bal <= 40) ? favReward : defaultReward;
         const need = Math.max(1, pick.points_required - bal);
         target_reward = pick.name;
-        title = `${first !== "there" ? first + ", just" : "Just"} ${need} ${need === 1 ? "point" : "points"} to a free ${pretty(pick.name)}`;
-        body = `That's about PKR ${(need * pkrPerPoint).toLocaleString("en-US")} on your next bill, so one visit does it. Scan the QR on your bill within 3 hours to collect.`;
+        const pts = `${need} ${need === 1 ? "point" : "points"}`;
+        title = fit(`${first}, ${pts} to a free ${pretty(pick.name)}`, `${pts} to a free ${pretty(pick.name)}`);
+        body = `One visit does it. Scan your bill to collect ☕`;
         offer_hook = `${need} pts to free ${pick.name}`;
         deep_link = "/Home";
       } else if (daysSince !== null && daysSince > WINBACK_AFTER_DAYS) {
         // 3. winback_voucher (real voucher issued at send time)
         tactic = "winback_voucher";
         voucher_pct = WINBACK_PCT;
-        const miss = favItem ? ` Your ${favItem} misses you.` : "";
-        const hi = first !== "there" ? `, ${first}` : "";
-        title = daysSince <= 60 ? `It's been ${daysSince} days${hi} 👀` : `It's been a while${hi} 👀`;
-        body = `Here's ${WINBACK_PCT}% off your next visit: code {VOUCHER_CODE}, valid ${WINBACK_VALID_DAYS} days. Show it at the counter.${miss}`;
+        title = fit(`We miss you, ${first} 👀`, `We miss you 👀`);
+        body = `${WINBACK_PCT}% off your next visit. Code {VOUCHER_CODE} (${WINBACK_VALID_DAYS} days)`;
         offer_hook = `${WINBACK_PCT}% voucher (issued on send)`;
         urgency = `Valid ${WINBACK_VALID_DAYS} days`;
         deep_link = "/Home";
@@ -275,16 +280,17 @@ Deno.serve(async (req) => {
         // 4. first_scan
         tactic = "first_scan";
         target_reward = defaultReward.name;
-        const hi = first !== "there" ? `, ${first}` : "";
-        title = bal > 0 ? `You've already got ${bal} points${hi} 🎁` : `Start earning at Bean${hi} 🎁`;
-        body = `Scan the QR on your next Bean bill to add more. Every PKR ${pkrPerPoint} is 1 point, and a breakfast for two gets you most of the way to a free ${pretty(defaultReward.name)} at ${defaultReward.points_required} points.`;
+        title = bal > 0
+          ? fit(`${first}, you have ${bal} free points 🎁`, `You have ${bal} free points 🎁`)
+          : fit(`Start earning at Bean, ${first} 🎁`, `Start earning at Bean 🎁`);
+        body = `Scan your next bill. ${defaultReward.points_required} points = a free coffee ☕`;
         deep_link = "/Home";
       } else {
         // 5. habit_reminder
         tactic = "habit_reminder";
         const item = favItem || "coffee";
-        title = first !== "there" ? `Your usual ${item}, ${first}?` : `Your usual ${item}?`;
-        body = `${DAYPART_LINE[window] || DAYPART_LINE.evening} Scan your bill to keep earning, you're on ${bal} points.`;
+        title = fit(`Your usual ${item}, ${first}?`, `Your usual ${item}?`);
+        body = DAYPART_LINE[window] || DAYPART_LINE.evening;
         deep_link = "/Home";
       }
 
