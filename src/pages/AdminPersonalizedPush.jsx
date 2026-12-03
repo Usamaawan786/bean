@@ -148,7 +148,7 @@ export default function AdminPersonalizedPush() {
       const res = await base44.functions.invoke("generatePersonalizedPush", {});
       const data = res.data || res;
       if (data.success) {
-        toast.success(`Generated ${data.generated} personalized pushes`, {
+        toast.success(`Generated ${data.generated} personalized pushes for ${data.reachable ?? "?"} reachable customers`, {
           description: Object.entries(data.byTactic || {})
             .map(([k, v]) => `${TACTIC_STYLE[k]?.label || k}: ${v}`)
             .join(" · ")
@@ -224,7 +224,36 @@ export default function AdminPersonalizedPush() {
   };
 
   // Send to a single customer (used by approved "Send" and draft "Test Send")
-  const sendToCustomer = async (rec) => {
+  // Win-back pushes carry a real single-use DiscountVoucher. It is issued only
+  // at send time (never at generation), once per push, and its code replaces
+  // the {VOUCHER_CODE} placeholder so the cashier can verify it at the counter.
+  const ensureVoucher = async (rec) => {
+    const needsCode = /\{VOUCHER_CODE\}/.test(`${rec.title} ${rec.body}`);
+    if (!needsCode) return rec;
+    let code = rec.voucher_code;
+    if (!code) {
+      const vr = await base44.functions.invoke("issueDiscountVoucher", {
+        discount_pct: rec.voucher_pct || 15,
+        valid_days: 7,
+        customer_email: rec.customer_email,
+        customer_name: rec.customer_name,
+      });
+      const vdata = vr.data || vr;
+      code = vdata?.voucher?.code;
+      if (!code) throw new Error(vdata?.error || "Could not issue voucher");
+    }
+    const filled = {
+      ...rec,
+      voucher_code: code,
+      title: rec.title.replaceAll("{VOUCHER_CODE}", code),
+      body: rec.body.replaceAll("{VOUCHER_CODE}", code),
+    };
+    await updateRecord(rec.id, { voucher_code: code, title: filled.title, body: filled.body });
+    return filled;
+  };
+
+  const sendToCustomer = async (rawRec) => {
+    const rec = await ensureVoucher(rawRec);
     const res = await base44.functions.invoke("sendTargetedPushNotification", {
       user_email: rec.customer_email,
       title: rec.title,
