@@ -44,7 +44,8 @@ export default function VoucherVerifyPanel({ onRedeemed }) {
         toast.error(
           data?.reason === "already_redeemed" ? "Already redeemed — do not honour again"
             : data?.reason === "expired" ? "Expired — do not honour"
-              : "Could not redeem this voucher"
+              : data?.reason === "not_started" ? (data?.message || "This voucher isn't valid yet")
+                : "Could not redeem this voucher"
         );
       }
     } catch (e) {
@@ -97,6 +98,7 @@ export default function VoucherVerifyPanel({ onRedeemed }) {
                 {state === "redeemed" && <div className="flex items-center gap-2 mb-4 text-gray-600 font-bold"><AlertTriangle className="h-6 w-6" /> Already Redeemed — do NOT honour again</div>}
                 {state === "already_redeemed" && <div className="flex items-center gap-2 mb-4 text-gray-600 font-bold"><AlertTriangle className="h-6 w-6" /> Already Redeemed — do NOT honour again</div>}
                 {state === "expired" && <div className="flex items-center gap-2 mb-4 text-red-600 font-bold"><Clock className="h-6 w-6" /> Expired — do not honour</div>}
+                {state === "not_started" && <div className="flex items-center gap-2 mb-4 text-amber-600 font-bold"><Clock className="h-6 w-6" /> Not valid yet — {result.message || "starts later"}</div>}
                 {state === "voided" && <div className="flex items-center gap-2 mb-4 text-red-700 font-bold"><Ban className="h-6 w-6" /> Voided — do not honour</div>}
                 {result.voucher?.void_reason && (
                   <div className="mb-4 bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">
