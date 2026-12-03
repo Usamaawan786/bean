@@ -311,18 +311,11 @@ Deno.serve(async (req) => {
     }
 
     // ── 7. Replace the draft queue (drafts/skipped are regenerated) ─────────
-    // One bulk delete (per-record deletes hit the 140/30s rate limit); fall back
-    // to retiring the old drafts as "skipped" in batches if deleteMany is absent.
+    // Old drafts are retired as "skipped" in batches of 100 (per-record deletes
+    // hit the 140/30s rate limit). Skipped records never show in the queue.
     const oldDrafts = existing.filter(r => r.status === "draft");
-    if (oldDrafts.length) {
-      try {
-        await sr.PersonalizedPush.deleteMany({ status: "draft" });
-      } catch (e) {
-        console.log("deleteMany unavailable, retiring drafts instead:", e.message);
-        for (let i = 0; i < oldDrafts.length; i += 100) {
-          await sr.PersonalizedPush.bulkUpdate(oldDrafts.slice(i, i + 100).map(r => ({ id: r.id, status: "skipped" })));
-        }
-      }
+    for (let i = 0; i < oldDrafts.length; i += 100) {
+      await sr.PersonalizedPush.bulkUpdate(oldDrafts.slice(i, i + 100).map(r => ({ id: r.id, status: "skipped" })));
     }
     for (let i = 0; i < out.length; i += 100) {
       await sr.PersonalizedPush.bulkCreate(out.slice(i, i + 100));
