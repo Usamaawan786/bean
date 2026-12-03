@@ -212,7 +212,12 @@ Deno.serve(async (req) => {
       if (p.last && now - p.last < 12 * 3600000) { skippedReasons.visited_last_12h++; continue; }
 
       const displayName = (c.display_name && !/^\d+$/.test(c.display_name.trim())) ? c.display_name.trim() : "";
-      const first = displayName ? displayName.split(" ")[0] : "";
+      // First name for the greeting: keep honorifics with the name ("Dr. Haider",
+      // not "Dr."), and drop initials-only names ("Z") rather than greet them oddly.
+      const parts = displayName.replace(/\./g, ". ").split(/\s+/).filter(Boolean);
+      let first = parts[0] || "";
+      if (/^(dr|mr|mrs|ms|miss|engr|prof|sir)\.?$/i.test(first)) first = parts[1] ? `${first.replace(/\.?$/, ".")} ${parts[1]}` : "";
+      if (first.replace(/[^a-z]/gi, "").length < 2) first = "";
       const fit = (withName: string, withoutName: string) =>
         (first && withName.length <= TITLE_MAX) ? withName : withoutName;
       const bal = Math.max(0, Math.floor(Number(c.points_balance) || 0));
