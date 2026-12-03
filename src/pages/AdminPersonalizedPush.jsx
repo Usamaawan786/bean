@@ -252,7 +252,14 @@ export default function AdminPersonalizedPush() {
     return filled;
   };
 
+  // Quiet hours: no marketing pushes between midnight and 9am Pakistan time.
+  const assertSendWindow = () => {
+    const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", hour12: false }).format(new Date()));
+    if (h < 9) throw new Error("Quiet hours — pushes can only go out between 9am and midnight (PKT).");
+  };
+
   const sendToCustomer = async (rawRec) => {
+    assertSendWindow();
     const rec = await ensureVoucher(rawRec);
     const res = await base44.functions.invoke("sendTargetedPushNotification", {
       user_email: rec.customer_email,
