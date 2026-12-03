@@ -342,7 +342,7 @@ Deno.serve(async (req) => {
         body = `One visit does it. Scan your bill to collect ☕`;
         offer_hook = `${need} pts to free ${pick.name}`;
         template_params = [hi, String(need), pretty(pick.name)];
-        wa = `Hi ${hi}! You're ${pts} away from a free ${pretty(pick.name)} ☕\nOne visit does it: just scan the QR on your Bean bill within 3 hours.`;
+        wa = `Hi ${hi}! You're ${pts} away from a free ${pretty(pick.name)} ${rewardEmoji(pick)}\nOne visit does it: just scan the QR on your Bean bill within 3 hours.`;
         deep_link = "/Home";
       } else if (daysSince !== null && daysSince > WINBACK_AFTER_DAYS) {
         // 3. winback_voucher (real voucher issued at send time)
