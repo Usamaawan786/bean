@@ -247,7 +247,7 @@ Deno.serve(async (req) => {
         const coffees = Math.floor(bal / cheapest.points_required);
         title = `${first !== "there" ? first + ", your" : "Your"} free ${pretty(pick.name)} is waiting ☕`;
         body = coffees >= 2
-          ? `You've got ${bal} points banked. That's ${coffees} free coffees, or a free ${pretty(pick.name)}. Open Rewards, tap Redeem and show the code at the counter.`
+          ? `You've got ${bal} points banked, that's ${coffees} free coffees. Start with a free ${pretty(pick.name)}: open Rewards, tap Redeem and show the code at the counter.`
           : `You've got ${bal} points, enough for a free ${pretty(pick.name)} on us. Open Rewards, tap Redeem and show the code at the counter.`;
         offer_hook = `Free ${pick.name} (${pick.points_required} pts)`;
       } else if (bal >= 70) {
@@ -256,7 +256,7 @@ Deno.serve(async (req) => {
         const pick = (favReward && favReward.points_required - bal <= 40) ? favReward : defaultReward;
         const need = Math.max(1, pick.points_required - bal);
         target_reward = pick.name;
-        title = `${first !== "there" ? first + ", just" : "Just"} ${need} points to a free ${pretty(pick.name)}`;
+        title = `${first !== "there" ? first + ", just" : "Just"} ${need} ${need === 1 ? "point" : "points"} to a free ${pretty(pick.name)}`;
         body = `That's about PKR ${(need * pkrPerPoint).toLocaleString("en-US")} on your next bill, so one visit does it. Scan the QR on your bill within 3 hours to collect.`;
         offer_hook = `${need} pts to free ${pick.name}`;
         deep_link = "/Home";
