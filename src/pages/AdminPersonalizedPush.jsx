@@ -57,6 +57,7 @@ export default function AdminPersonalizedPush() {
   // search + filter + selection
   const [search, setSearch] = useState("");
   const [segmentFilter, setSegmentFilter] = useState("all");
+  const [channelFilter, setChannelFilter] = useState("push"); // push | whatsapp | all
   const [tacticFilter, setTacticFilter] = useState("all");
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -101,6 +102,7 @@ export default function AdminPersonalizedPush() {
   const filteredDrafts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return drafts.filter(r => {
+      if (channelFilter !== "all" && (r.channel || "push") !== channelFilter) return false;
       if (segmentFilter !== "all" && r.segment !== segmentFilter) return false;
       if (tacticFilter !== "all" && r.tactic !== tacticFilter) return false;
       if (!q) return true;
@@ -110,7 +112,7 @@ export default function AdminPersonalizedPush() {
         (r.favorite_item || "").toLowerCase().includes(q)
       );
     });
-  }, [drafts, search, segmentFilter, tacticFilter]);
+  }, [drafts, search, segmentFilter, tacticFilter, channelFilter]);
 
   const visibleDrafts = filteredDrafts.slice(0, visibleCount);
   const hasMore = filteredDrafts.length > visibleCount;
@@ -259,6 +261,9 @@ export default function AdminPersonalizedPush() {
   };
 
   const sendToCustomer = async (rawRec) => {
+    if (rawRec.channel === "whatsapp") {
+      throw new Error("WhatsApp drafts can't be sent from here yet — they need approved WhatsApp templates first.");
+    }
     assertSendWindow();
     const rec = await ensureVoucher(rawRec);
     const res = await base44.functions.invoke("sendTargetedPushNotification", {
