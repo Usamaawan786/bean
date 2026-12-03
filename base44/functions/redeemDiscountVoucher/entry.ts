@@ -58,6 +58,12 @@ Deno.serve(async (req) => {
       return Response.json({ valid: false, reason: 'expired', voucher: { ...safe, status: 'expired' } });
     }
 
+    // Campaign vouchers can start later in the day (e.g. "from 3pm").
+    if (v.valid_from && new Date(v.valid_from).getTime() > Date.now()) {
+      const startsPkt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Karachi', weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(v.valid_from));
+      return Response.json({ valid: false, reason: 'not_started', message: `This voucher starts ${startsPkt}`, voucher: { ...safe, valid_from: v.valid_from } });
+    }
+
     if (!redeem) return Response.json({ valid: true, reason: 'issued', voucher: safe });
 
     // Atomic once-only redeem: only a still-issued voucher is flipped.
