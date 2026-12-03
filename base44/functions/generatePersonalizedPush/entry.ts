@@ -251,10 +251,10 @@ Deno.serve(async (req) => {
           : (affordable.find(r => r.id === defaultReward.id) || affordable[affordable.length - 1]);
         target_reward = pick.name;
         const coffees = Math.floor(bal / cheapest.points_required);
-        title = fit(`${first}, your free ${pretty(pick.name)} is waiting ☕`, `Your free ${pretty(pick.name)} is waiting ☕`);
+        title = fit(`${first}, your free ${pretty(pick.name)} ☕`, `Your free ${pretty(pick.name)} ☕`);
         body = coffees >= 2
           ? `${bal} points = ${coffees} free coffees. Redeem in the app 🎁`
-          : `You've got ${bal} points. Redeem in the app 🎁`;
+          : `It's waiting. Redeem your ${bal} points in the app 🎁`;
         offer_hook = `Free ${pick.name} (${pick.points_required} pts)`;
       } else if (bal >= 70) {
         // 2. points_gap
@@ -263,7 +263,7 @@ Deno.serve(async (req) => {
         const need = Math.max(1, pick.points_required - bal);
         target_reward = pick.name;
         const pts = `${need} ${need === 1 ? "point" : "points"}`;
-        title = fit(`${first}, ${pts} to a free ${pretty(pick.name)}`, `${pts} to a free ${pretty(pick.name)}`);
+        title = fit(`${first}, ${pts} to a free ${pretty(pick.name)}`, `${need} pts to a free ${pretty(pick.name)}`);
         body = `One visit does it. Scan your bill to collect ☕`;
         offer_hook = `${need} pts to free ${pick.name}`;
         deep_link = "/Home";
