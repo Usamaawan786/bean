@@ -230,14 +230,16 @@ Deno.serve(async (req) => {
     // ── 6. Audience: push for app users, WhatsApp for everyone else ────────
     // WhatsApp only for customers who can't get a push, have a valid Pakistani
     // mobile, and don't share that number with a push recipient.
-    const isPkMobile = (ph) => /^03\d{9}$/.test(ph);
+    // Fake numbers (03333333333, 03141111111) and throwaway-email sign-ups are skipped.
+    const isPkMobile = (ph) => /^03\d{9}$/.test(ph) && !/(\d)\1{6}/.test(ph);
+    const DISPOSABLE = /@(sacieblo|fusioninbox|necub|lnovic|hacknapp|deltajohnsons|mailinator|tempmail|10minutemail|guerrillamail|yopmail|sharklasers)\./i;
     const pushPhones = new Set([...reachable].map(e => normPhone(custMap[e]?.phone)).filter(isPkMobile));
     const waCandidates = [];
     const waSeenPhones = new Set();
     let waNoPhone = 0;
     for (const c of customers) {
       const em = (c.user_email || "").toLowerCase();
-      if (!em || reachable.has(em) || excluded.has(em) || em.endsWith("@base44.com") || em.includes("funnellancers")) continue;
+      if (!em || reachable.has(em) || excluded.has(em) || em.endsWith("@base44.com") || em.includes("funnellancers") || DISPOSABLE.test(em)) continue;
       const ph = normPhone(c.phone);
       if (!isPkMobile(ph)) { waNoPhone++; continue; }
       if (pushPhones.has(ph)) continue;
