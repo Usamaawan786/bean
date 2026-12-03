@@ -57,19 +57,32 @@ const matchReward = (productName, rewards) => {
   if (!productName) return null;
   const p = norm(productName);
   const full = (productName || "").toLowerCase();
+  const productTemp = /\bcold\b|iced/.test(full) ? "cold" : /\bhot\b/.test(full) ? "hot" : null;
   let best = null;
   for (const r of rewards) {
     const rn = norm(r.name);
     if (!rn) continue;
-    if (p === rn || p.includes(rn) || rn.includes(p)) {
-      // prefer the hot/cold variant mentioned in the product name
+    // the product must BE the reward ("Spanish Latte Hot" ⊇ "spanish latte"), never a
+    // shorter name inside a longer reward ("Latte" must not match "Spanish Latte")
+    if (p === rn || p.startsWith(rn + " ") || p.endsWith(" " + rn)) {
       const variant = (r.name.match(/\((.*?)\)/) || [])[1]?.toLowerCase();
+      // never swap hot for cold (or vice versa)
+      if (productTemp && (variant === "hot" || variant === "cold") && variant !== productTemp) continue;
       const score = (variant && full.includes(variant) ? 2 : 1) + rn.length / 100;
       if (!best || score > best.score) best = { r, score };
     }
   }
   return best?.r || null;
 };
+
+// "Spanish Latte (Hot)" → "hot Spanish Latte"; other names unchanged
+const pretty = (name) => {
+  const m = (name || "").match(/^(.*?)\s*\((hot|cold)\)\s*$/i);
+  return m ? `${m[2].toLowerCase()} ${m[1].trim()}` : (name || "");
+};
+
+// Line items that say nothing about taste — never used as a "favourite"
+const NOT_A_FAVOURITE = /water|extra|add[ -]?on|shot|syrup|sauce|takeaway|packing|delivery|service|bag/i;
 
 const DAYPART_LINE = {
   morning: "Breakfast is on from 8am. See you this morning?",
@@ -200,7 +213,9 @@ Deno.serve(async (req) => {
       const daysSince = p.last ? Math.floor((now - p.last) / 86400000) : null;
 
       // favourite item (any product) + favourite redeemable reward
-      const ranked = Object.entries(p.items).sort((a, b) => b[1] - a[1]);
+      const ranked = Object.entries(p.items)
+        .filter(([name]) => !NOT_A_FAVOURITE.test(name))
+        .sort((a, b) => b[1] - a[1]);
       const favItem = ranked[0]?.[0] || "";
       let favReward = null;
       for (const [name] of ranked) { favReward = matchReward(name, rewards); if (favReward) break; }
@@ -230,10 +245,10 @@ Deno.serve(async (req) => {
           : (affordable.find(r => r.id === defaultReward.id) || affordable[affordable.length - 1]);
         target_reward = pick.name;
         const coffees = Math.floor(bal / cheapest.points_required);
-        title = `${first !== "there" ? first + ", your" : "Your"} free ${pick.name} is waiting ☕`;
+        title = `${first !== "there" ? first + ", your" : "Your"} free ${pretty(pick.name)} is waiting ☕`;
         body = coffees >= 2
-          ? `You've got ${bal} points banked. That's ${coffees} free coffees, or a free ${pick.name}. Open Rewards, tap Redeem and show the code at the counter.`
-          : `You've got ${bal} points, enough for a free ${pick.name} on us. Open Rewards, tap Redeem and show the code at the counter.`;
+          ? `You've got ${bal} points banked. That's ${coffees} free coffees, or a free ${pretty(pick.name)}. Open Rewards, tap Redeem and show the code at the counter.`
+          : `You've got ${bal} points, enough for a free ${pretty(pick.name)} on us. Open Rewards, tap Redeem and show the code at the counter.`;
         offer_hook = `Free ${pick.name} (${pick.points_required} pts)`;
       } else if (bal >= 70) {
         // 2. points_gap
@@ -241,7 +256,7 @@ Deno.serve(async (req) => {
         const pick = (favReward && favReward.points_required - bal <= 40) ? favReward : defaultReward;
         const need = Math.max(1, pick.points_required - bal);
         target_reward = pick.name;
-        title = `${first !== "there" ? first + ", just" : "Just"} ${need} points to a free ${pick.name}`;
+        title = `${first !== "there" ? first + ", just" : "Just"} ${need} points to a free ${pretty(pick.name)}`;
         body = `That's about PKR ${(need * pkrPerPoint).toLocaleString("en-US")} on your next bill, so one visit does it. Scan the QR on your bill within 3 hours to collect.`;
         offer_hook = `${need} pts to free ${pick.name}`;
         deep_link = "/Home";
@@ -250,7 +265,8 @@ Deno.serve(async (req) => {
         tactic = "winback_voucher";
         voucher_pct = WINBACK_PCT;
         const miss = favItem ? ` Your ${favItem} misses you.` : "";
-        title = `It's been ${daysSince} days, ${first} 👀`;
+        const hi = first !== "there" ? `, ${first}` : "";
+        title = daysSince <= 60 ? `It's been ${daysSince} days${hi} 👀` : `It's been a while${hi} 👀`;
         body = `Here's ${WINBACK_PCT}% off your next visit: code {VOUCHER_CODE}, valid ${WINBACK_VALID_DAYS} days. Show it at the counter.${miss}`;
         offer_hook = `${WINBACK_PCT}% voucher (issued on send)`;
         urgency = `Valid ${WINBACK_VALID_DAYS} days`;
@@ -259,14 +275,15 @@ Deno.serve(async (req) => {
         // 4. first_scan
         tactic = "first_scan";
         target_reward = defaultReward.name;
-        title = bal > 0 ? `You've already got ${bal} points, ${first} 🎁` : `Start earning at Bean, ${first} 🎁`;
-        body = `Scan the QR on your next Bean bill to add more. Every PKR ${pkrPerPoint} is 1 point, and a breakfast for two gets you most of the way to a free ${defaultReward.name} at ${defaultReward.points_required} points.`;
+        const hi = first !== "there" ? `, ${first}` : "";
+        title = bal > 0 ? `You've already got ${bal} points${hi} 🎁` : `Start earning at Bean${hi} 🎁`;
+        body = `Scan the QR on your next Bean bill to add more. Every PKR ${pkrPerPoint} is 1 point, and a breakfast for two gets you most of the way to a free ${pretty(defaultReward.name)} at ${defaultReward.points_required} points.`;
         deep_link = "/Home";
       } else {
         // 5. habit_reminder
         tactic = "habit_reminder";
         const item = favItem || "coffee";
-        title = `Your usual ${item}, ${first}?`;
+        title = first !== "there" ? `Your usual ${item}, ${first}?` : `Your usual ${item}?`;
         body = `${DAYPART_LINE[window] || DAYPART_LINE.evening} Scan your bill to keep earning, you're on ${bal} points.`;
         deep_link = "/Home";
       }
