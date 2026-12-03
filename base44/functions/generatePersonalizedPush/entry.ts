@@ -84,11 +84,30 @@ const pretty = (name) => {
 // Line items that say nothing about taste — never used as a "favourite"
 const NOT_A_FAVOURITE = /water|extra|add[ -]?on|shot|syrup|sauce|takeaway|packing|delivery|service|bag/i;
 
-const DAYPART_LINE = {
-  morning: "Breakfast from 8am. See you soon ☕",
-  afternoon: "See you at Bean this afternoon? ☕",
-  evening: "Open till 2am. See you tonight? ☕",
+// Copy must make sense whenever the push is actually sent (drafts can sit in
+// the queue for hours), so no "this afternoon" / "tonight" wording anywhere.
+const HABIT_LINE = "We're open till 2am. Come say hi ☕";
+
+// Emoji that fits the reward: drinks get a cup, food gets a gift
+const rewardEmoji = (r) => /drink/i.test(r?.category || "") ? "☕" : "🎁";
+
+// "fatii" → "Fatii", "MUHIB" → "Muhib"; leaves "KB", "SJ", "Dr. Haider" alone
+const tidyName = (n) => {
+  if (!n) return "";
+  if (n.length > 2 && (n === n.toUpperCase() || n === n.toLowerCase())) {
+    return n.toLowerCase().replace(/(^|[\s.])([a-z])/g, (_m, a, b) => a + b.toUpperCase());
+  }
+  return n.charAt(0).toUpperCase() + n.slice(1);
 };
+
+const normPhone = (p) => {
+  const d = String(p || "").replace(/\D/g, "");
+  if (d.startsWith("92") && d.length === 12) return "0" + d.slice(2);
+  if (d.length === 10 && d.startsWith("3")) return "0" + d;
+  return d;
+};
+
+const TACTIC_RANK = { reward_ready: 1, points_gap: 2, winback_voucher: 3, habit_reminder: 4, first_scan: 5 };
 
 // Lock-screen friendly: titles ≤ 40 chars, otherwise fall back to the
 // shorter version (no name). Bodies are written to stay under ~60 chars.
@@ -125,8 +144,16 @@ Deno.serve(async (req) => {
     }
 
     // ── 2. Reward catalog + settings ────────────────────────────────────────
+    // Never pitch a reward the kitchen can't make right now: drop any reward
+    // whose menu item is marked unavailable.
+    let unavailable = new Set();
+    try {
+      const menu = (await sr.MenuItem.list("-created_date", 2000)) || [];
+      unavailable = new Set(menu.filter(m => m.is_available === false).map(m => norm(m.name) + "|" + (m.name || "").toLowerCase()));
+    } catch (e) { console.log("MenuItem load error:", e.message); }
+    const isUnavailable = (r) => [...unavailable].some(k => k.endsWith("|" + r.name.toLowerCase()));
     const rewards = ((await sr.Reward.filter({ is_active: true }, "points_required", 200)) || [])
-      .filter(r => r.name && Number(r.points_required) > 0)
+      .filter(r => r.name && Number(r.points_required) > 0 && !isUnavailable(r))
       .sort((a, b) => a.points_required - b.points_required);
     if (rewards.length === 0) {
       return Response.json({ success: false, error: "No active rewards in the catalog" }, { status: 400 });
@@ -217,7 +244,8 @@ Deno.serve(async (req) => {
       const parts = displayName.replace(/\./g, ". ").split(/\s+/).filter(Boolean);
       let first = parts[0] || "";
       if (/^(dr|mr|mrs|ms|miss|engr|prof|sir)\.?$/i.test(first)) first = parts[1] ? `${first.replace(/\.?$/, ".")} ${parts[1]}` : "";
-      if (first.replace(/[^a-z]/gi, "").length < 2) first = "";
+      if (first.replace(/[^a-z]/gi, "").length < 2 || /^\d/.test(first)) first = "";
+      first = tidyName(first);
       const fit = (withName: string, withoutName: string) =>
         (first && withName.length <= TITLE_MAX) ? withName : withoutName;
       const bal = Math.max(0, Math.floor(Number(c.points_balance) || 0));
@@ -228,8 +256,13 @@ Deno.serve(async (req) => {
         .filter(([name]) => !NOT_A_FAVOURITE.test(name))
         .sort((a, b) => b[1] - a[1]);
       const favItem = ranked[0]?.[0] || "";
-      let favReward = null;
-      for (const [name] of ranked) { favReward = matchReward(name, rewards); if (favReward) break; }
+      // Only real menu highlights (items in the rewards catalog) are ever named
+      // in a push — never water, sides or add-ons.
+      let favReward = null, favRewardCount = 0;
+      for (const [name, count] of ranked) {
+        favReward = matchReward(name, rewards);
+        if (favReward) { favRewardCount = count; break; }
+      }
 
       // daypart
       let window = "any";
@@ -256,7 +289,8 @@ Deno.serve(async (req) => {
           : (affordable.find(r => r.id === defaultReward.id) || affordable[affordable.length - 1]);
         target_reward = pick.name;
         const coffees = Math.floor(bal / cheapest.points_required);
-        title = fit(`${first}, your free ${pretty(pick.name)} ☕`, `Your free ${pretty(pick.name)} ☕`);
+        const em = rewardEmoji(pick);
+        title = fit(`${first}, your free ${pretty(pick.name)} ${em}`, `Your free ${pretty(pick.name)} ${em}`);
         body = coffees >= 2
           ? `${bal} points = ${coffees} free coffees. Redeem in the app 🎁`
           : `It's waiting. Redeem your ${bal} points in the app 🎁`;
@@ -264,11 +298,17 @@ Deno.serve(async (req) => {
       } else if (bal >= 70) {
         // 2. points_gap
         tactic = "points_gap";
-        const pick = (favReward && favReward.points_required - bal <= 40) ? favReward : defaultReward;
+        // Always the NEAREST reward, so "one visit does it" is true (avg bill ≈ 30 pts).
+        // Their favourite is used only if it costs the same as the nearest one.
+        const nearestCost = rewards.find(r => r.points_required > bal)?.points_required ?? cheapest.points_required;
+        const pick = (favReward && favReward.points_required === nearestCost) ? favReward
+          : (rewards.find(r => r.id === defaultReward.id && r.points_required === nearestCost)
+             || rewards.find(r => r.points_required === nearestCost));
         const need = Math.max(1, pick.points_required - bal);
         target_reward = pick.name;
         const pts = `${need} ${need === 1 ? "point" : "points"}`;
-        title = fit(`${first}, ${pts} to a free ${pretty(pick.name)}`, `${need} pts to a free ${pretty(pick.name)}`);
+        const ptsShort = `${need} ${need === 1 ? "pt" : "pts"}`;
+        title = fit(`${first}, ${pts} to a free ${pretty(pick.name)}`, `${ptsShort} to a free ${pretty(pick.name)}`);
         body = `One visit does it. Scan your bill to collect ☕`;
         offer_hook = `${need} pts to free ${pick.name}`;
         deep_link = "/Home";
@@ -293,13 +333,17 @@ Deno.serve(async (req) => {
       } else {
         // 5. habit_reminder
         tactic = "habit_reminder";
-        const item = favItem || "coffee";
-        title = fit(`Your usual ${item}, ${first}?`, `Your usual ${item}?`);
-        body = DAYPART_LINE[window] || DAYPART_LINE.evening;
+        const item = favReward ? pretty(favReward.name) : "coffee";
+        // "usual" only when they've actually ordered it more than once
+        title = favRewardCount >= 2
+          ? fit(`Your usual ${item}, ${first}?`, `Your usual ${item}?`)
+          : fit(`Craving a ${item}, ${first}?`, `Craving a ${item}?`);
+        body = HABIT_LINE;
         deep_link = "/Home";
       }
 
       out.push({
+        _phone: normPhone(c.phone),
         customer_email: email,
         customer_name: displayName || email,
         segment, tactic,
@@ -320,6 +364,27 @@ Deno.serve(async (req) => {
         generated_at: new Date(now).toISOString(),
       });
     }
+
+    // One push per person: when two accounts share a phone number, keep only
+    // the more valuable message (reward > gap > win-back > habit > first scan).
+    let duplicatesSkipped = 0;
+    const bestByPhone = new Map();
+    for (const r of out) {
+      if (!r._phone || r._phone.length < 10) continue;
+      const cur = bestByPhone.get(r._phone);
+      const better = !cur || TACTIC_RANK[r.tactic] < TACTIC_RANK[cur.tactic] ||
+        (TACTIC_RANK[r.tactic] === TACTIC_RANK[cur.tactic] && (r.points_balance || 0) > (cur.points_balance || 0));
+      if (better) bestByPhone.set(r._phone, r);
+    }
+    const finalOut = out.filter(r => {
+      if (!r._phone || r._phone.length < 10) return true;
+      const keep = bestByPhone.get(r._phone) === r;
+      if (!keep) duplicatesSkipped++;
+      return keep;
+    }).map(({ _phone, ...rest }) => rest);
+    skippedReasons["same_phone_duplicate"] = duplicatesSkipped;
+    out.length = 0;
+    out.push(...finalOut);
 
     // ── 7. Replace the draft queue (drafts/skipped are regenerated) ─────────
     // Old drafts are retired as "skipped" in batches of 100 (per-record deletes
