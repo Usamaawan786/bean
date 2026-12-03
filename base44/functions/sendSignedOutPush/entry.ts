@@ -1,8 +1,7 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 /**
- * Sends targeted push notifications to specific users based on their email(s).
- * Uses the FCM HTTP v1 API with a Firebase service account OAuth token.
+ * FCM HTTP v1 helpers (same as sendTargetedPushNotification).
  *
  * Payload:
  *   - user_email: string | string[]  — one or more target emails
@@ -139,6 +138,7 @@ async function sendBatch(tokens, notification, data, accessToken, projectId) {
   }
 
   return { successCount, failureCount, invalidTokens };
+}
 
 /**
  * Push to phones that have the Bean app but NO signed-in account.
