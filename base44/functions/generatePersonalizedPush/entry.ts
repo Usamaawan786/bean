@@ -1,22 +1,27 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 /**
- * Personalized Push Engine — Starbucks Deep Brew + Luckin Coffee tactics.
+ * Personalized Push Engine v2 — rewards-driven (Starbucks Stars / Luckin style).
  *
- * Per-customer profile from scanned bills → picks the highest-value
- * personalization tactic → writes a draft push with urgency + offer hook.
+ * Only targets customers we can actually reach: signed-in app users with an
+ * active device token, excluding staff, riders and test accounts.
  *
- * Tactics (in priority order):
- *   1. streak_saver     — active 3+ day visit streak → "keep your streak alive" (Starbucks milestone)
- *   2. winback_coupon   — lapsed >14 days → time-limited discount (Luckin win-back)
- *   3. tier_vip         — Gold/Platinum or high spend → double points (Starbucks Gold)
- *   4. milestone_reward — round-number visit count (5/10/20/25/50/75/100) → free upgrade
- *   5. bundle_upsell    — regular with repeat item → pairing suggestion (Starbucks pairing)
- *   6. new_welcome      — new customer → first-order discount (Luckin acquisition)
- *   7. order_again      — fallback → "your usual?" reminder
+ * Every offer is real and verifiable at the counter:
+ *   - reward_ready / points_gap use the customer's actual points balance and the
+ *     live Reward catalog (redeemed through the normal Rewards flow);
+ *   - winback_voucher gets a genuine single-use DiscountVoucher, issued only at
+ *     send time (the {VOUCHER_CODE} placeholder is filled in by the admin page);
+ *   - first_scan and habit_reminder carry no discount at all.
  *
- * Also computes the customer's best send daypart (morning/afternoon/evening)
- * from their most common scan hour (PKT), surfaced as a send-time hint.
+ * Tactic priority (one push per customer):
+ *   1. reward_ready     — balance covers a reward → "your free X is waiting"
+ *   2. points_gap       — 70–99 points → "N points to a free X"
+ *   3. winback_voucher  — no visit for 15+ days → 15% voucher, 7 days
+ *   4. first_scan       — never scanned a bill → "you already have N points"
+ *   5. habit_reminder   — active customer → "your usual X?" at their usual daypart
+ *
+ * Guardrails: skips anyone sent a personalized push in the last FREQUENCY_DAYS,
+ * anyone who scanned a bill in the last 12 hours, and expires stale approvals.
  *
  * Admin-only. Rule-based (no LLM cost).
  * NOTE: this runtime's SDK uses positional args — filter(query, sort, limit)
@@ -24,121 +29,52 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
  */
 
 const PKT = "Asia/Karachi";
+const WINBACK_PCT = 15;          // voucher discount for lapsed customers
+const WINBACK_VALID_DAYS = 7;
+const WINBACK_AFTER_DAYS = 14;   // no visit for more than this many days
+const FREQUENCY_DAYS = 4;        // min gap between personalized pushes per customer
+const STALE_APPROVED_DAYS = 7;   // approved-but-unsent older than this are retired
+const PKR_PER_POINT_DEFAULT = 100;
+const STAFF_ROLES = ["admin", "super_admin", "manager", "cashier", "rider", "kitchen", "barista", "staff"];
 
 const pktHour = (iso) => {
   if (!iso) return -1;
   try {
     return Number(new Intl.DateTimeFormat("en-GB", { timeZone: PKT, hour: "2-digit", hour12: false }).format(new Date(iso)));
-  } catch { return new Date(iso).getUTCHour(); }
+  } catch { return -1; }
 };
-
-const pktDateKey = (iso) => {
-  if (!iso) return null;
-  try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone: PKT, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
-  } catch { return iso.slice(0, 10); }
-};
-
-const pktTodayKey = () => pktDateKey(new Date().toISOString());
 
 const daypartFromHour = (h) => {
-  if (h >= 5 && h < 11) return "morning";
-  if (h >= 11 && h < 16) return "afternoon";
-  if (h >= 16 && h < 23) return "evening";
-  return "any";
+  if (h >= 5 && h < 12) return "morning";
+  if (h >= 12 && h < 17) return "afternoon";
+  return "evening"; // 17:00–05:00 incl. late night (open till 2am)
 };
 
-// Consecutive-day streak ending today or yesterday = active
-const computeStreak = (dateKeys) => {
-  const sorted = [...new Set(dateKeys.filter(Boolean))].sort();
-  if (sorted.length === 0) return { days: 0, active: false };
-  const today = pktTodayKey();
-  const yesterday = pktDateKey(new Date(Date.now() - 86400000).toISOString());
-  const last = sorted[sorted.length - 1];
-  if (last !== today && last !== yesterday) return { days: 0, active: false };
-  let days = 1;
-  let cursor = new Date(last + "T00:00:00Z").getTime();
-  for (let i = sorted.length - 2; i >= 0; i--) {
-    const prev = new Date(sorted[i] + "T00:00:00Z").getTime();
-    if (cursor - prev === 86400000) { days++; cursor = prev; }
-    else break;
+const norm = (s) => (s || "").toLowerCase().replace(/\(.*?\)/g, "").replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+
+// Match a sold product name to a reward in the catalog (e.g. "Spanish Latte Hot" → "Spanish Latte (Hot)")
+const matchReward = (productName, rewards) => {
+  if (!productName) return null;
+  const p = norm(productName);
+  const full = (productName || "").toLowerCase();
+  let best = null;
+  for (const r of rewards) {
+    const rn = norm(r.name);
+    if (!rn) continue;
+    if (p === rn || p.includes(rn) || rn.includes(p)) {
+      // prefer the hot/cold variant mentioned in the product name
+      const variant = (r.name.match(/\((.*?)\)/) || [])[1]?.toLowerCase();
+      const score = (variant && full.includes(variant) ? 2 : 1) + rn.length / 100;
+      if (!best || score > best.score) best = { r, score };
+    }
   }
-  return { days, active: true };
+  return best?.r || null;
 };
 
-const MILESTONES = new Set([5, 10, 15, 20, 25, 30, 50, 75, 100, 150, 200]);
-
-const pickTactic = (p) => {
-  if (p.streakActive && p.streakDays >= 3) return "streak_saver";
-  if (p.segment === "lapsed") return "winback_coupon";
-  if (p.segment === "high_value" || p.tier === "Gold" || p.tier === "Platinum") return "tier_vip";
-  if (MILESTONES.has(p.orderCount)) return "milestone_reward";
-  if (p.segment === "regular" && p.repeatItem) return "bundle_upsell";
-  if (p.segment === "new") return "new_welcome";
-  return "order_again";
-};
-
-const buildMessage = (tactic, p) => {
-  const item = p.favoriteItem || "your favorite brew";
-  const firstName = p.firstName;
-  switch (tactic) {
-    case "streak_saver":
-      return {
-        title: `Your ${p.streakDays}-day streak, ${firstName}! 🔥`,
-        body: `You've visited Bean ${p.streakDays} days in a row. Come in today to keep your streak alive — bonus 50 points on your next scan.`,
-        offer_hook: "Bonus 50 points on your next scan",
-        urgency: "Today only",
-        deep_link: "/Home"
-      };
-    case "winback_coupon":
-      return {
-        title: `We miss you, ${firstName} — here's 20% off`,
-        body: `It's been ${p.daysSinceLast} days since your last ${item}. Come back this week and enjoy 20% off your order — show this push at the counter.`,
-        offer_hook: "20% off your next order",
-        urgency: "Valid 7 days",
-        deep_link: "/Rewards"
-      };
-    case "tier_vip":
-      return {
-        title: `You're Bean ${p.tier}, ${firstName} ✨`,
-        body: `As one of our top customers, enjoy double points on your next ${item}. Because loyalty deserves more loyalty.`,
-        offer_hook: "Double points on next order",
-        urgency: "This week only",
-        deep_link: "/Rewards"
-      };
-    case "milestone_reward":
-      return {
-        title: `${p.orderCount} visits, ${firstName}! 🎉`,
-        body: `You've scanned ${p.orderCount} bills at Bean. To celebrate, here's a free size upgrade on your next ${item}.`,
-        offer_hook: "Free size upgrade",
-        urgency: "Claim within 7 days",
-        deep_link: "/Rewards"
-      };
-    case "bundle_upsell":
-      return {
-        title: `Time for your usual, ${firstName}?`,
-        body: `Your ${item} is calling. Pair it with a fresh croissant for just Rs 250 more — the perfect coffee companion.`,
-        offer_hook: "Croissant add-on Rs 250",
-        urgency: "Today only",
-        deep_link: "/Home"
-      };
-    case "new_welcome":
-      return {
-        title: `Welcome to the Bean family, ${firstName}! ☕`,
-        body: `Loved by our regulars — try our ${item} on your next visit and get 15% off as a welcome gift. Start earning points today.`,
-        offer_hook: "15% off first order",
-        urgency: "First visit only",
-        deep_link: "/Home"
-      };
-    default: // order_again
-      return {
-        title: `Your usual ${item}, ${firstName}?`,
-        body: `You've ordered ${item} ${p.repeatItem ? "a few times now" : "before"} — it's waiting for you at Bean. See you soon.`,
-        offer_hook: "",
-        urgency: "",
-        deep_link: "/Home"
-      };
-  }
+const DAYPART_LINE = {
+  morning: "Breakfast is on from 8am. See you this morning?",
+  afternoon: "Perfect afternoon for it. See you at Bean?",
+  evening: "We're open till 2am. See you tonight?",
 };
 
 Deno.serve(async (req) => {
@@ -148,257 +84,233 @@ Deno.serve(async (req) => {
     if (!user || (user.role !== "admin" && user.role !== "super_admin")) {
       return Response.json({ error: "Forbidden: admin access required" }, { status: 403 });
     }
-
-    // ──────────────────────────────────────────────────────────────────
-    // 1. PRIMARY SOURCE: Activity log (points_earned + reward_redeemed).
-    //    processBillScan ALWAYS creates an Activity log when awarding points,
-    //    but does NOT always update StoreSale.is_scanned / scanned_by. So the
-    //    Activity log is the reliable record of every scan — StoreSale is not.
-    //    We build the entire customer profile from Activity, then use
-    //    StoreSale only for item-level details (favorite item).
-    // ──────────────────────────────────────────────────────────────────
-    let peActs = [], rrActs = [];
-    try {
-      peActs = await base44.asServiceRole.entities.Activity.filter(
-        { action_type: "points_earned" },
-        "-created_date",
-        10000
-      ) || [];
-      rrActs = await base44.asServiceRole.entities.Activity.filter(
-        { action_type: "reward_redeemed" },
-        "-created_date",
-        10000
-      ) || [];
-    } catch (e) {
-      console.log("Activity load unavailable:", e.message);
-    }
-
-    // 2. Build per-customer profiles from Activity (primary source).
-    //    points_earned = a purchase visit (counts toward orderCount, spend).
-    //    reward_redeemed = a store visit (updates lastVisit only — they came
-    //    to the counter to redeem, but it's not a new purchase).
-    const profilesMap = {};
-    const allBillNumbers = new Set();
-    for (const a of peActs) {
-      const email = a.user_email;
-      if (!email) continue;
-      if (!profilesMap[email]) {
-        profilesMap[email] = { email, itemCount: {}, orderCount: 0, totalSpend: 0, lastVisit: 0, visitHours: [], visitDates: [] };
-      }
-      const p = profilesMap[email];
-      p.orderCount++;
-      const ts = a.created_date ? new Date(a.created_date).getTime() : 0;
-      if (ts > p.lastVisit) p.lastVisit = ts;
-      const h = pktHour(a.created_date);
-      if (h >= 0) p.visitHours.push(h);
-      const dk = pktDateKey(a.created_date);
-      if (dk) p.visitDates.push(dk);
-      p.totalSpend += a.metadata?.amount_spent || 0;
-      const bn = a.metadata?.bill_number;
-      if (bn) allBillNumbers.add(bn);
-    }
-    for (const a of rrActs) {
-      const email = a.user_email;
-      if (!email) continue;
-      if (!profilesMap[email]) {
-        profilesMap[email] = { email, itemCount: {}, orderCount: 0, totalSpend: 0, lastVisit: 0, visitHours: [], visitDates: [] };
-      }
-      const p = profilesMap[email];
-      const ts = a.created_date ? new Date(a.created_date).getTime() : 0;
-      if (ts > p.lastVisit) p.lastVisit = ts;
-    }
-
-    // 3. Load StoreSale records for ITEM DETAILS only (favorite item).
-    //    Load scanned StoreSales + any bills from Activity that weren't marked
-    //    scanned (processBillScan didn't update is_scanned on some bills).
-    const scannedRaw = await base44.asServiceRole.entities.StoreSale.filter(
-      { is_scanned: true },
-      "-scanned_at",
-      5000
-    );
-    const scannedSales = (scannedRaw || []);
-    const scannedBillNumbers = new Set(scannedSales.map(s => s.bill_number).filter(Boolean));
-    const missingBillNumbers = [...allBillNumbers].filter(bn => !scannedBillNumbers.has(bn));
-
-    let missingSales = [];
-    for (let i = 0; i < missingBillNumbers.length; i += 500) {
-      const batch = missingBillNumbers.slice(i, i + 500);
-      try {
-        const batchRaw = await base44.asServiceRole.entities.StoreSale.filter(
-          { bill_number: { $in: batch } },
-          "-created_date",
-          1000
-        );
-        missingSales = missingSales.concat(batchRaw || []);
-      } catch (e) {
-        console.log("Missing bills load error:", e.message);
-      }
-    }
-
-    // Map bill_number → items for all sales (scanned + missing)
-    const billItemsMap = {};
-    for (const sale of [...scannedSales, ...missingSales]) {
-      if (sale.bill_number && sale.items) {
-        billItemsMap[sale.bill_number] = sale.items;
-      }
-    }
-
-    // Assign items to profiles using Activity bill_numbers
-    for (const a of peActs) {
-      const email = a.user_email;
-      const bn = a.metadata?.bill_number;
-      if (!email || !bn) continue;
-      const p = profilesMap[email];
-      if (!p) continue;
-      const items = billItemsMap[bn];
-      if (items) {
-        for (const it of items) {
-          if (!it.product_name) continue;
-          p.itemCount[it.product_name] = (p.itemCount[it.product_name] || 0) + (it.quantity || 1);
-        }
-      }
-    }
-
-    // 4. Load customers for display names + tier
-    const customers = await base44.asServiceRole.entities.Customer.list("-created_date", 10000);
-    const customerMap = {};
-    for (const c of (customers || [])) {
-      if (c.user_email) customerMap[c.user_email.toLowerCase()] = c;
-    }
-
-    // 5. Finalize profiles — Activity is the sole source for timing/recency.
+    const sr = base44.asServiceRole.entities;
     const now = Date.now();
-    const profiles = [];
-    for (const email of Object.keys(profilesMap)) {
-      const p = profilesMap[email];
-      let favItem = null, favCount = 0;
-      for (const name of Object.keys(p.itemCount)) {
-        if (p.itemCount[name] > favCount) { favCount = p.itemCount[name]; favItem = name; }
+
+    // ── 1. Reachable audience: active device tokens with a known email ──────
+    const tokenRecs = (await sr.DeviceToken.filter({ is_active: true }, "-updated_date", 20000)) || [];
+    const reachable = new Set();
+    for (const t of tokenRecs) {
+      let em = (t.user_email || "").trim().toLowerCase();
+      if (!em && t.created_by && t.created_by.includes("@") && !t.created_by.includes("service+")) {
+        em = t.created_by.trim().toLowerCase();
       }
-      const repeatItem = favCount >= 2 ? favItem : null;
+      if (em) reachable.add(em);
+    }
 
-      const daysSince = p.lastVisit ? Math.floor((now - p.lastVisit) / 86400000) : null;
+    // Exclude staff, riders and internal/test accounts
+    const staffUsers = (await sr.User.filter(
+      { $or: [{ role: { $in: STAFF_ROLES } }, { is_rider: true }] }, "-created_date", 1000
+    )) || [];
+    const excluded = new Set(staffUsers.map(u => (u.email || "").toLowerCase()).filter(Boolean));
+    for (const em of [...reachable]) {
+      if (excluded.has(em) || em.endsWith("@base44.com") || em.includes("funnellancers")) reachable.delete(em);
+    }
 
-      let segment;
-      if (p.orderCount < 2) segment = "new";
-      else if (daysSince !== null && daysSince > 14) segment = "lapsed";
-      else if (p.totalSpend >= 5000) segment = "high_value";
+    // ── 2. Reward catalog + settings ────────────────────────────────────────
+    const rewards = ((await sr.Reward.filter({ is_active: true }, "points_required", 200)) || [])
+      .filter(r => r.name && Number(r.points_required) > 0)
+      .sort((a, b) => a.points_required - b.points_required);
+    if (rewards.length === 0) {
+      return Response.json({ success: false, error: "No active rewards in the catalog" }, { status: 400 });
+    }
+    const cheapest = rewards[0];
+    const defaultReward = rewards.find(r => /spanish latte \(hot\)/i.test(r.name)) || cheapest;
+    let pkrPerPoint = PKR_PER_POINT_DEFAULT;
+    try {
+      const st = (await sr.RewardSettings.list("-updated_date", 1)) || [];
+      if (st[0]?.pkr_per_point) pkrPerPoint = Number(st[0].pkr_per_point);
+    } catch { /* default */ }
+
+    // ── 3. Visit history from the Activity log (every bill scan) ────────────
+    const acts = (await sr.Activity.filter(
+      { action_type: { $in: ["points_earned", "reward_redeemed"] } }, "-created_date", 20000
+    )) || [];
+    const prof = {};
+    const billToEmail = {};
+    for (const a of acts) {
+      const em = (a.user_email || "").toLowerCase();
+      if (!em || !reachable.has(em)) continue;
+      const p = prof[em] || (prof[em] = { visits: 0, spend: 0, last: 0, hours: [], items: {} });
+      const ts = a.created_date ? new Date(a.created_date).getTime() : 0;
+      if (ts > p.last) p.last = ts;
+      if (a.action_type === "points_earned") {
+        p.visits++;
+        p.spend += Number(a.metadata?.amount_spent) || 0;
+        const h = pktHour(a.created_date);
+        if (h >= 0) p.hours.push(h);
+        if (a.metadata?.bill_number) billToEmail[a.metadata.bill_number] = em;
+      }
+    }
+
+    // Favourite item from the scanned bills' line items
+    const bills = Object.keys(billToEmail);
+    for (let i = 0; i < bills.length; i += 400) {
+      const batch = bills.slice(i, i + 400);
+      try {
+        const sales = (await sr.StoreSale.filter({ bill_number: { $in: batch } }, "-created_date", 2000)) || [];
+        for (const s of sales) {
+          const em = billToEmail[s.bill_number];
+          if (!em || !Array.isArray(s.items)) continue;
+          for (const it of s.items) {
+            if (!it?.product_name) continue;
+            prof[em].items[it.product_name] = (prof[em].items[it.product_name] || 0) + (Number(it.quantity) || 1);
+          }
+        }
+      } catch (e) { console.log("StoreSale batch error:", e.message); }
+    }
+
+    // ── 4. Customers (names, balances) ──────────────────────────────────────
+    const customers = (await sr.Customer.list("-created_date", 20000)) || [];
+    const custMap = {};
+    for (const c of customers) if (c.user_email) custMap[c.user_email.toLowerCase()] = c;
+
+    // ── 5. Frequency cap + stale approvals ──────────────────────────────────
+    const existing = (await sr.PersonalizedPush.list("-created_date", 5000)) || [];
+    const recentlySent = new Set(
+      existing.filter(r => r.status === "sent" && r.sent_at && now - new Date(r.sent_at).getTime() < FREQUENCY_DAYS * 86400000)
+        .map(r => (r.customer_email || "").toLowerCase())
+    );
+    const staleApproved = existing.filter(r =>
+      r.status === "approved" &&
+      now - new Date(r.generated_at || r.updated_date || r.created_date).getTime() > STALE_APPROVED_DAYS * 86400000
+    );
+    for (let i = 0; i < staleApproved.length; i += 100) {
+      await sr.PersonalizedPush.bulkUpdate(staleApproved.slice(i, i + 100).map(r => ({ id: r.id, status: "skipped" })));
+    }
+    const staleIds = new Set(staleApproved.map(r => r.id));
+    const approvedEmails = new Set(
+      existing.filter(r => r.status === "approved" && !staleIds.has(r.id)).map(r => (r.customer_email || "").toLowerCase())
+    );
+
+    // ── 6. Build one message per reachable customer ─────────────────────────
+    const out = [];
+    const skippedReasons = { recently_sent: 0, already_approved: 0, visited_last_12h: 0, no_customer_record: 0 };
+    for (const email of reachable) {
+      if (recentlySent.has(email)) { skippedReasons.recently_sent++; continue; }
+      if (approvedEmails.has(email)) { skippedReasons.already_approved++; continue; }
+      const c = custMap[email];
+      if (!c) { skippedReasons.no_customer_record++; continue; }
+      const p = prof[email] || { visits: 0, spend: 0, last: 0, hours: [], items: {} };
+      if (p.last && now - p.last < 12 * 3600000) { skippedReasons.visited_last_12h++; continue; }
+
+      const displayName = (c.display_name && !/^\d+$/.test(c.display_name.trim())) ? c.display_name.trim() : "";
+      const first = displayName ? displayName.split(" ")[0] : "there";
+      const bal = Math.max(0, Math.floor(Number(c.points_balance) || 0));
+      const daysSince = p.last ? Math.floor((now - p.last) / 86400000) : null;
+
+      // favourite item (any product) + favourite redeemable reward
+      const ranked = Object.entries(p.items).sort((a, b) => b[1] - a[1]);
+      const favItem = ranked[0]?.[0] || "";
+      let favReward = null;
+      for (const [name] of ranked) { favReward = matchReward(name, rewards); if (favReward) break; }
+
+      // daypart
+      let window = "any";
+      if (p.hours.length) {
+        const b = { morning: 0, afternoon: 0, evening: 0 };
+        for (const h of p.hours) b[daypartFromHour(h)]++;
+        window = Object.entries(b).sort((x, y) => y[1] - x[1])[0][0];
+      }
+
+      let segment: string;
+      if (p.visits === 0) segment = "new";
+      else if (daysSince !== null && daysSince > WINBACK_AFTER_DAYS) segment = "lapsed";
+      else if (p.spend >= 15000 || p.visits >= 6) segment = "high_value";
       else segment = "regular";
 
-      // Daypart: most common visit hour bucket
-      let bestWindow = "any";
-      if (p.visitHours.length > 0) {
-        const buckets = { morning: 0, afternoon: 0, evening: 0 };
-        for (const h of p.visitHours) buckets[daypartFromHour(h)]++;
-        bestWindow = Object.entries(buckets).sort((a, b) => b[1] - a[1])[0][0];
+      let tactic: string, title: string, body: string, offer_hook = "", urgency = "", deep_link = "/Rewards";
+      let target_reward = "", voucher_pct: number | null = null;
+
+      if (bal >= cheapest.points_required) {
+        // 1. reward_ready
+        tactic = "reward_ready";
+        const affordable = rewards.filter(r => r.points_required <= bal);
+        const pick = (favReward && favReward.points_required <= bal) ? favReward
+          : (affordable.find(r => r.id === defaultReward.id) || affordable[affordable.length - 1]);
+        target_reward = pick.name;
+        const coffees = Math.floor(bal / cheapest.points_required);
+        title = `${first !== "there" ? first + ", your" : "Your"} free ${pick.name} is waiting ☕`;
+        body = coffees >= 2
+          ? `You've got ${bal} points banked. That's ${coffees} free coffees, or a free ${pick.name}. Open Rewards, tap Redeem and show the code at the counter.`
+          : `You've got ${bal} points, enough for a free ${pick.name} on us. Open Rewards, tap Redeem and show the code at the counter.`;
+        offer_hook = `Free ${pick.name} (${pick.points_required} pts)`;
+      } else if (bal >= 70) {
+        // 2. points_gap
+        tactic = "points_gap";
+        const pick = (favReward && favReward.points_required - bal <= 40) ? favReward : defaultReward;
+        const need = Math.max(1, pick.points_required - bal);
+        target_reward = pick.name;
+        title = `${first !== "there" ? first + ", just" : "Just"} ${need} points to a free ${pick.name}`;
+        body = `That's about PKR ${(need * pkrPerPoint).toLocaleString("en-US")} on your next bill, so one visit does it. Scan the QR on your bill within 3 hours to collect.`;
+        offer_hook = `${need} pts to free ${pick.name}`;
+        deep_link = "/Home";
+      } else if (daysSince !== null && daysSince > WINBACK_AFTER_DAYS) {
+        // 3. winback_voucher (real voucher issued at send time)
+        tactic = "winback_voucher";
+        voucher_pct = WINBACK_PCT;
+        const miss = favItem ? ` Your ${favItem} misses you.` : "";
+        title = `It's been ${daysSince} days, ${first} 👀`;
+        body = `Here's ${WINBACK_PCT}% off your next visit: code {VOUCHER_CODE}, valid ${WINBACK_VALID_DAYS} days. Show it at the counter.${miss}`;
+        offer_hook = `${WINBACK_PCT}% voucher (issued on send)`;
+        urgency = `Valid ${WINBACK_VALID_DAYS} days`;
+        deep_link = "/Home";
+      } else if (p.visits === 0) {
+        // 4. first_scan
+        tactic = "first_scan";
+        target_reward = defaultReward.name;
+        title = bal > 0 ? `You've already got ${bal} points, ${first} 🎁` : `Start earning at Bean, ${first} 🎁`;
+        body = `Scan the QR on your next Bean bill to add more. Every PKR ${pkrPerPoint} is 1 point, and a breakfast for two gets you most of the way to a free ${defaultReward.name} at ${defaultReward.points_required} points.`;
+        deep_link = "/Home";
+      } else {
+        // 5. habit_reminder
+        tactic = "habit_reminder";
+        const item = favItem || "coffee";
+        title = `Your usual ${item}, ${first}?`;
+        body = `${DAYPART_LINE[window] || DAYPART_LINE.evening} Scan your bill to keep earning, you're on ${bal} points.`;
+        deep_link = "/Home";
       }
 
-      const streak = computeStreak(p.visitDates);
-
-      const cust = customerMap[email.toLowerCase()];
-      const displayName = cust?.display_name || email;
-      const firstName = (displayName.split(" ")[0] || displayName).trim();
-      const tier = cust?.tier || "Bronze";
-
-      profiles.push({
-        email, displayName, firstName,
-        favoriteItem: favItem, repeatItem,
-        orderCount: p.orderCount,
-        totalSpend: Math.round(p.totalSpend),
-        daysSinceLast: daysSince, segment,
-        bestWindow, streakDays: streak.days, streakActive: streak.active,
-        tier
+      out.push({
+        customer_email: email,
+        customer_name: displayName || email,
+        segment, tactic,
+        best_send_window: window,
+        offer_hook, urgency,
+        tier: c.tier || "Bronze",
+        favorite_item: favItem,
+        target_reward,
+        points_balance: bal,
+        voucher_pct,
+        voucher_code: null,
+        order_count: p.visits,
+        total_spend: Math.round(p.spend),
+        days_since_last: daysSince,
+        streak_days: null,
+        title, body, deep_link,
+        status: "draft",
+        generated_at: new Date(now).toISOString(),
       });
     }
 
-    // 5. Pick tactic + build message per profile
-    for (const p of profiles) {
-      p.tactic = pickTactic(p);
-      p.message = buildMessage(p.tactic, p);
+    // ── 7. Replace the draft queue (drafts/skipped are regenerated) ─────────
+    const oldDrafts = existing.filter(r => r.status === "draft");
+    for (let i = 0; i < oldDrafts.length; i += 25) {
+      await Promise.all(oldDrafts.slice(i, i + 25).map(r => sr.PersonalizedPush.delete(r.id)));
+    }
+    for (let i = 0; i < out.length; i += 100) {
+      await sr.PersonalizedPush.bulkCreate(out.slice(i, i + 100));
     }
 
-    // 6. UPSERT drafts by customer_email — update existing records in place so
-    //    their IDs stay stable across regenerations (prevents "not found" errors
-    //    when editing/approving after a refresh). Only create new records for
-    //    customers without an existing draft; delete drafts for customers no
-    //    longer in the eligible set.
-    const existing = await base44.asServiceRole.entities.PersonalizedPush.list("-created_date", 5000);
-    const existingDrafts = (existing || []).filter(r => r.status === "draft" || r.status === "skipped");
-    const draftByEmail = new Map(existingDrafts.map(r => [r.customer_email, r]));
-    const approvedEmails = new Set(
-      (existing || []).filter(r => r.status === "approved").map(r => r.customer_email)
-    );
-
-    const generatedAt = new Date().toISOString();
-    const eligibleProfiles = profiles.filter(p => !approvedEmails.has(p.email));
-
-    const toCreate = [];
-    const toUpdate = [];
-    const newEmails = new Set();
-    for (const p of eligibleProfiles) {
-      newEmails.add(p.email);
-      const data = {
-        customer_name: p.displayName,
-        segment: p.segment,
-        tactic: p.tactic,
-        best_send_window: p.bestWindow,
-        offer_hook: p.message.offer_hook || "",
-        urgency: p.message.urgency || "",
-        streak_days: p.streakActive ? p.streakDays : null,
-        tier: p.tier,
-        favorite_item: p.favoriteItem || "",
-        order_count: p.orderCount,
-        total_spend: p.totalSpend,
-        days_since_last: p.daysSinceLast,
-        title: p.message.title,
-        body: p.message.body,
-        deep_link: p.message.deep_link,
-        status: "draft" as const,
-        generated_at: generatedAt
-      };
-      const existingRec = draftByEmail.get(p.email);
-      if (existingRec) {
-        toUpdate.push({ id: existingRec.id, ...data });
-      } else {
-        toCreate.push({ customer_email: p.email, ...data });
-      }
-    }
-
-    // Delete drafts for customers no longer eligible
-    const toDelete = existingDrafts.filter(r => !newEmails.has(r.customer_email));
-    for (let i = 0; i < toDelete.length; i += 25) {
-      await Promise.all(
-        toDelete.slice(i, i + 25).map(r => base44.asServiceRole.entities.PersonalizedPush.delete(r.id))
-      );
-    }
-
-    // Update existing drafts in place (preserves IDs)
-    for (let i = 0; i < toUpdate.length; i += 100) {
-      await base44.asServiceRole.entities.PersonalizedPush.bulkUpdate(toUpdate.slice(i, i + 100));
-    }
-
-    // Create new drafts
-    for (let i = 0; i < toCreate.length; i += 100) {
-      await base44.asServiceRole.entities.PersonalizedPush.bulkCreate(toCreate.slice(i, i + 100));
-    }
-
-    const allRecords = [...toCreate, ...toUpdate];
-    const byTactic = allRecords.reduce((acc, r) => {
-      acc[r.tactic] = (acc[r.tactic] || 0) + 1;
-      return acc;
-    }, {});
-    const bySegment = allRecords.reduce((acc, r) => {
-      acc[r.segment] = (acc[r.segment] || 0) + 1;
-      return acc;
-    }, {});
-
+    const byTactic = out.reduce((a, r) => (a[r.tactic] = (a[r.tactic] || 0) + 1, a), {});
+    const bySegment = out.reduce((a, r) => (a[r.segment] = (a[r.segment] || 0) + 1, a), {});
     return Response.json({
       success: true,
-      generated: allRecords.length,
-      activityScans: peActs.length,
-      missingBillsRecovered: missingSales.length,
-      byTactic,
-      bySegment
+      generated: out.length,
+      reachable: reachable.size,
+      staleApprovedRetired: staleApproved.length,
+      skipped: skippedReasons,
+      byTactic, bySegment,
     });
   } catch (error) {
     console.error("generatePersonalizedPush error:", error.message);
