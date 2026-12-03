@@ -93,7 +93,9 @@ export default function DiscountVouchersPanel() {
       if (res.data.redeemed) {
         toast.success(`${voucher.discount_pct}% voucher honoured — code is now used`);
       } else {
-        toast.error(res.data.reason === "already_redeemed" ? "Already redeemed — do not honour again" : "Could not redeem this voucher");
+        toast.error(res.data.reason === "already_redeemed" ? "Already redeemed — do not honour again"
+          : res.data.reason === "not_started" ? (res.data.message || "This voucher isn't valid yet")
+            : "Could not redeem this voucher");
       }
       invalidate();
     } catch (e) {
