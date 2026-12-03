@@ -79,8 +79,8 @@ export default function AdminPersonalizedPush() {
     try {
       const [page, sentPage] = await Promise.all([
         base44.entities.PersonalizedPush.filter(
-          { status: { $in: ["draft", "approved", "sent"] } },
-          { sort: "-generated_at", limit: 500 }
+          { status: { $in: ["draft", "approved"] } },
+          { sort: "-generated_at", limit: 3000 }
         ),
         base44.entities.PersonalizedPush.count({ status: "sent" }),
       ]);
