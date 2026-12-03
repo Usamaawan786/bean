@@ -244,6 +244,10 @@ Deno.serve(async (req) => {
       const parts = displayName.replace(/\./g, ". ").split(/\s+/).filter(Boolean);
       let first = parts[0] || "";
       if (/^(dr|mr|mrs|ms|miss|engr|prof|sir)\.?$/i.test(first)) first = parts[1] ? `${first.replace(/\.?$/, ".")} ${parts[1]}` : "";
+      // Pakistani naming: "Muhammad Faateh" → Faateh, "Malik Abdullah" → Abdullah,
+      // "Sardar Umer" → Umer; "Abdul Haseeb" / "Abu Bakar" stay whole.
+      else if (/^(muhammad|muhammed|mohammad|mohammed|mohd|syed|syeda|sardar|malik|rana|raja|chaudhry|ch|hafiz|mian)\.?$/i.test(first) && parts[1]) first = parts[1];
+      else if (/^(abdul|abd|abu|abdur|abdus)$/i.test(first) && parts[1]) first = `${first} ${parts[1]}`;
       if (first.replace(/[^a-z]/gi, "").length < 2 || /^\d/.test(first)) first = "";
       first = tidyName(first);
       const fit = (withName: string, withoutName: string) =>
@@ -291,9 +295,11 @@ Deno.serve(async (req) => {
         const coffees = Math.floor(bal / cheapest.points_required);
         const em = rewardEmoji(pick);
         title = fit(`${first}, your free ${pretty(pick.name)} ${em}`, `Your free ${pretty(pick.name)} ${em}`);
-        body = coffees >= 2
+        body = (coffees >= 2 && em === "☕")
           ? `${bal} points = ${coffees} free coffees. Redeem in the app 🎁`
-          : `It's waiting. Redeem your ${bal} points in the app 🎁`;
+          : coffees >= 2
+            ? `${bal} points banked. Redeem in the app 🎁`
+            : `It's waiting. Redeem your ${bal} points in the app 🎁`;
         offer_hook = `Free ${pick.name} (${pick.points_required} pts)`;
       } else if (bal >= 70) {
         // 2. points_gap
