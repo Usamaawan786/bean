@@ -85,9 +85,23 @@ Deno.serve(async (req) => {
       return Response.json({ success: true, locationId: loc, fields: await ensureFields() });
     }
 
-    if (body.action === 'assign') {
+    if (body.action === 'assign' || body.action === 'assign_page') {
       const { campaign, pct, valid_from, expires_at, tag } = body;
-      const contacts = Array.isArray(body.contacts) ? body.contacts : [];
+      let contacts = Array.isArray(body.contacts) ? body.contacts : [];
+      let nextStartAfter = null;
+      // assign_page: pull the next page of WhatsApp conversations straight from GHL
+      if (body.action === 'assign_page') {
+        const lim = Math.min(Number(body.limit) || 40, 60);
+        const qs = new URLSearchParams({ locationId: loc, lastMessageType: 'TYPE_WHATSAPP', status: 'all', limit: String(lim) });
+        if (body.startAfterDate) qs.set('startAfterDate', String(body.startAfterDate));
+        const page = await ghl(key, 'GET', `/conversations/search?${qs}`);
+        const convs = page.conversations || [];
+        nextStartAfter = convs.length ? (convs[convs.length - 1].sort?.[0] ?? convs[convs.length - 1].lastMessageDate) : null;
+        contacts = convs
+          .map(cv => ({ contactId: cv.contactId, phone: cv.phone, name: cv.fullName || cv.contactName || '' }))
+          .filter(cv => /^03\d{9}$/.test(normPhone(cv.phone)) && !/(\d)\1{6}/.test(normPhone(cv.phone)));
+        if (!convs.length) return Response.json({ success: true, done: 0, failed: [], nextStartAfter: null, finished: true });
+      }
       if (!campaign || !pct || !expires_at || !tag) return Response.json({ error: 'campaign, pct, expires_at, tag required' }, { status: 400 });
       if (contacts.length > 60) return Response.json({ error: 'max 60 contacts per call' }, { status: 400 });
       const fields = await ensureFields();
@@ -130,7 +144,7 @@ Deno.serve(async (req) => {
         }
         await sleep(120);
       }
-      return Response.json({ success: true, done: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok), sample: results.slice(0, 3) });
+      return Response.json({ success: true, done: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok), sample: results.slice(0, 2), nextStartAfter, finished: body.action === 'assign_page' ? !nextStartAfter : undefined });
     }
 
     return Response.json({ error: 'action must be setup or assign' }, { status: 400 });
