@@ -30,7 +30,12 @@
         "bundle_upsell",
         "order_again",
         "new_welcome",
-        "milestone_reward"
+        "milestone_reward",
+        "reward_ready",
+        "points_gap",
+        "winback_voucher",
+        "first_scan",
+        "habit_reminder"
       ],
       "description": "Personalization tactic applied (Starbucks/Luckin-style): streak_saver, winback_coupon, tier_vip, milestone_reward, bundle_upsell, order_again, new_welcome, daypart_reminder"
     },
@@ -69,6 +74,22 @@
     "favorite_item": {
       "type": "string",
       "description": "Most frequently ordered item across scanned bills"
+    },
+    "target_reward": {
+      "type": "string",
+      "description": "Reward catalog item the message points the customer to (reward_ready / points_gap / first_scan)"
+    },
+    "points_balance": {
+      "type": "number",
+      "description": "Customer points balance snapshot at generation time"
+    },
+    "voucher_pct": {
+      "type": "number",
+      "description": "Discount % of the DiscountVoucher to issue at send time (winback_voucher only)"
+    },
+    "voucher_code": {
+      "type": "string",
+      "description": "Code of the DiscountVoucher issued for this push (set at send time, replaces {VOUCHER_CODE} in the body)"
     },
     "order_count": {
       "type": "number",
