@@ -75,6 +75,26 @@
       "type": "string",
       "description": "Most frequently ordered item across scanned bills"
     },
+    "channel": {
+      "type": "string",
+      "enum": [
+        "push",
+        "whatsapp"
+      ],
+      "default": "push",
+      "description": "push = app notification; whatsapp = customer has no push-enabled device, message goes via WhatsApp (GHL) using an approved template"
+    },
+    "phone": {
+      "type": "string",
+      "description": "Customer mobile (03xxxxxxxxx) \u2014 used for WhatsApp and to avoid double-messaging one person"
+    },
+    "template_params": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Ordered values for the WhatsApp template variables ({{1}}, {{2}}, ...) for this tactic"
+    },
     "target_reward": {
       "type": "string",
       "description": "Reward catalog item the message points the customer to (reward_ready / points_gap / first_scan)"
