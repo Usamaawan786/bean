@@ -18,6 +18,26 @@ function fmtPKR(n) {
   return "Rs " + Number(n || 0).toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function monthPresets(count = 4) {
+  const now = new Date();
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const y = d.getFullYear();
+    const m = d.getMonth();
+    const pad = (v) => String(v).padStart(2, "0");
+    const last = new Date(y, m + 1, 0).getDate();
+    out.push({
+      label: `${MONTH_NAMES[m]} ${y}`,
+      start: `${y}-${pad(m + 1)}-01`,
+      end: `${y}-${pad(m + 1)}-${pad(last)}`,
+    });
+  }
+  return out;
+}
+
 export default function AdminPraReport() {
   const [startDate, setStartDate] = useState("2026-08-07");
   const [endDate, setEndDate] = useState("2026-09-30");
@@ -25,14 +45,16 @@ export default function AdminPraReport() {
   const [report, setReport] = useState(null);
   const [error, setError] = useState(null);
 
-  const generateReport = async () => {
+  const generateReport = async (s = startDate, e = endDate) => {
+    setStartDate(s);
+    setEndDate(e);
     setLoading(true);
     setError(null);
     setReport(null);
     try {
       const res = await base44.functions.invoke("generatePraTaxReport", {
-        start_date: startDate,
-        end_date: endDate,
+        start_date: s,
+        end_date: e,
       });
       setReport(res.data);
     } catch (e) {
@@ -219,13 +241,36 @@ export default function AdminPraReport() {
                 <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
               </div>
               <Button
-                onClick={generateReport}
+                onClick={() => generateReport()}
                 disabled={loading || !startDate || !endDate}
                 className="bg-[#8B7355] hover:bg-[#6B5744] text-white"
               >
                 {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
                 {loading ? "Generating..." : "Generate Report"}
               </Button>
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-[#F0EBE5]">
+              <p className="text-xs font-medium text-[#8B7355] uppercase tracking-wide mb-2">Quick month</p>
+              <div className="flex flex-wrap gap-2">
+                {monthPresets().map((p) => (
+                  <Button
+                    key={p.label}
+                    type="button"
+                    variant="outline"
+                    disabled={loading}
+                    onClick={() => generateReport(p.start, p.end)}
+                    className={
+                      "h-8 px-3 text-xs border-[#D4C4B0] " +
+                      (startDate === p.start && endDate === p.end
+                        ? "bg-[#5C4A3A] text-white hover:bg-[#3a2e22] hover:text-white"
+                        : "text-[#5C4A3A] hover:bg-[#F5F1ED]")
+                    }
+                  >
+                    {p.label}
+                  </Button>
+                ))}
+              </div>
             </div>
             {error && (
               <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">{error}</div>
