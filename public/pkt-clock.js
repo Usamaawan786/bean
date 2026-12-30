@@ -1,5 +1,6 @@
+/* Loaded as a classic script in index.html <head>, before the app bundle, so it runs first. Source of truth for app-wide Pakistan time. */
 // ── App-wide Pakistan time ────────────────────────────────────────────────
-// Imported FIRST in main.jsx, before anything else runs.
+// Loaded by index.html before the app bundle, so it runs before anything else.
 //
 // Why: the café's POS and kitchen tablets have had their clocks ~13h off (a US
 // time zone with the wall clock wound forward to read Pakistan time). Every time
