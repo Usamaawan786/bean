@@ -147,7 +147,66 @@ Deno.serve(async (req) => {
       return Response.json({ success: true, done: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok), sample: results.slice(0, 2), nextStartAfter, finished: body.action === 'assign_page' ? !nextStartAfter : undefined });
     }
 
-    return Response.json({ error: 'action must be setup or assign' }, { status: 400 });
+    // ── audience_scan: one page of ALL GHL contacts → who can get a WhatsApp offer ──
+    // Read-only. Keeps valid Pakistani mobiles; drops unsubscribed / DND contacts.
+    // Returns eligible contacts plus counts of why others were skipped.
+    if (body.action === 'audience_scan') {
+      const lim = Math.min(Number(body.limit) || 100, 100);
+      const qs = new URLSearchParams({ locationId: loc, limit: String(lim) });
+      if (body.startAfterId) qs.set('startAfterId', String(body.startAfterId));
+      if (body.startAfter) qs.set('startAfter', String(body.startAfter));
+      const page = await ghl(key, 'GET', `/contacts/?${qs}`);
+      const list = page.contacts || [];
+      const optedOut = new Set((body.exclude_phones || []).map(normPhone));
+      const sender = normPhone(body.sender_phone || '');
+      const UNSUB_TAG = /unsub|opt.?out|stop|dnd|do not (contact|message)|blocked/i;
+      const skipped = { no_phone: 0, not_pk_mobile: 0, fake_number: 0, dnd_all: 0, dnd_whatsapp: 0, unsub_tag: 0, opted_out_whatsapp: 0, business_number: 0 };
+      const eligible = [];
+      for (const c of list) {
+        const raw = c.phone || '';
+        if (!raw) { skipped.no_phone++; continue; }
+        const phone = normPhone(raw);
+        if (!/^03\d{9}$/.test(phone)) { skipped.not_pk_mobile++; continue; }
+        if (/(\d)\1{6}/.test(phone) || /^03(00|11|21|33|45)?(1234567|0000000)/.test(phone)) { skipped.fake_number++; continue; }
+        if (sender && phone === sender) { skipped.business_number++; continue; }
+        if (c.dnd === true) { skipped.dnd_all++; continue; }
+        const ds = c.dndSettings || {};
+        const wa = ds.WhatsApp || ds.whatsapp || ds.WHATSAPP;
+        if (wa && String(wa.status || '').toLowerCase() === 'active') { skipped.dnd_whatsapp++; continue; }
+        if ((c.tags || []).some(t => UNSUB_TAG.test(String(t)))) { skipped.unsub_tag++; continue; }
+        if (optedOut.has(phone)) { skipped.opted_out_whatsapp++; continue; }
+        const name = c.contactName || [c.firstName, c.lastName].filter(Boolean).join(' ') || c.firstName || '';
+        eligible.push({ contactId: c.id, phone, name, dateAdded: c.dateAdded || null });
+      }
+      const meta = page.meta || {};
+      const last = list[list.length - 1];
+      const next = list.length === lim ? { startAfterId: meta.startAfterId || last?.id, startAfter: meta.startAfter || (last?.dateAdded ? new Date(last.dateAdded).getTime() : undefined) } : null;
+      return Response.json({ success: true, scanned: list.length, total: meta.total ?? null, eligible, skipped, next });
+    }
+
+    // ── tag_contacts: label the final, de-duplicated audience (no codes, no sends) ──
+    if (body.action === 'tag_contacts') {
+      const { tag } = body;
+      const contacts = Array.isArray(body.contacts) ? body.contacts : [];
+      if (!tag) return Response.json({ error: 'tag required' }, { status: 400 });
+      if (contacts.length > 50) return Response.json({ error: 'max 50 contacts per call' }, { status: 400 });
+      const fields = await ensureFields();
+      const nameField = fields['Bean First Name'].id;
+      const results = [];
+      for (const c of contacts) {
+        try {
+          await ghl(key, 'PUT', `/contacts/${c.contactId}`, { customFields: [{ id: nameField, field_value: firstName(c.name) }] });
+          await ghl(key, 'POST', `/contacts/${c.contactId}/tags`, { tags: [tag] });
+          results.push({ contactId: c.contactId, ok: true });
+        } catch (e) {
+          results.push({ contactId: c.contactId, ok: false, error: e.message });
+        }
+        await sleep(120);
+      }
+      return Response.json({ success: true, done: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok) });
+    }
+
+    return Response.json({ error: 'action must be setup, assign, audience_scan or tag_contacts' }, { status: 400 });
   } catch (error) {
     return Response.json({ error: error.message }, { status: 500 });
   }
