@@ -66,9 +66,8 @@ function getScheduledDate(index, timePkt) {
 
 function formatDate(index, timePkt) {
   const d = getScheduledDate(index, timePkt);
-  // Show in PKT
-  const pktDate = new Date(d.getTime() + 5 * 60 * 60 * 1000);
-  return pktDate.toLocaleDateString("en-PK", { weekday: "short", day: "numeric", month: "short" });
+  // Show in PKT (explicit zone, so it never shifts twice)
+  return d.toLocaleDateString("en-PK", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Karachi" });
 }
 
 function loadSeries() {
