@@ -1,14 +1,14 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.74';
 import { constantTimeEqual, isEmail } from '../../shared/webhookAuth.ts';
 
-// GHL delivery/open/click webhook. Must be called with the shared token so only
-// GHL can drive EmailLog / EmailCampaign writes:
-//   <app url>/functions/ghlWebhook?token=<GHL_WEBHOOK_TOKEN or GHL_API_KEY>
+// GHL delivery/open/click webhook. Must be called with the app's GHL API key as the
+// shared token so only GHL can drive EmailLog / EmailCampaign writes:
+//   https://bean.base44.app/functions/ghlWebhook?token=<GHL_API_KEY>
 export default async function (req) {
   try {
     const base44 = createClientFromRequest(req);
 
-    const expected = Deno.env.get('GHL_WEBHOOK_TOKEN') || Deno.env.get('GHL_API_KEY') || '';
+    const expected = Deno.env.get('GHL_API_KEY') || '';
     if (!expected) {
       return Response.json({ error: 'Webhook token is not configured' }, { status: 500 });
     }
