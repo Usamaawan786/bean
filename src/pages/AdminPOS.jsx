@@ -311,11 +311,19 @@ export default function AdminPOS() {
         }
       } else if (ticketKitchenOrder) {
         try {
-          const kdsUpdate = { bill_number: billNumber, payment_method: paymentMethod };
-          if (paymentMethod === "Foodpanda") {
-            kdsUpdate.customer_name = customerInfo.name ? `Foodpanda — ${customerInfo.name}` : "Foodpanda";
-          }
-          await base44.entities.KitchenOrder.update(ticketKitchenOrder.id, kdsUpdate);
+          // Settled on the server (server clock): links the bill, and if this ticket's
+          // kitchen order has already dropped off the KDS (no activity for 6h) it is closed
+          // as completed, so paying an old ticket never sends its food to the kitchen again.
+          const resp = await base44.functions.invoke("kitchenTicket", {
+            action: "settle",
+            kitchen_order_id: ticketKitchenOrder.id,
+            bill_number: billNumber,
+            payment_method: paymentMethod,
+            customer_name: paymentMethod === "Foodpanda"
+              ? (customerInfo.name ? `Foodpanda — ${customerInfo.name}` : "Foodpanda")
+              : undefined
+          });
+          if (!resp?.data?.success) throw new Error(resp?.data?.error || "settle failed");
         } catch (e) {
           toast.error(`Sale ${billNumber} saved, but the kitchen ticket could not be linked to the bill. The kitchen order itself is unaffected.`, { duration: 10000 });
         }
