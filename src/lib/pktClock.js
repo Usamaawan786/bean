@@ -51,25 +51,16 @@ const MIN_CORRECTION_MS = 2000; // ignore jitter; only correct clocks that are r
   };
   const DATE_ONLY_ISO = /^\s*[+-]?\d{4,6}(-\d{2}(-\d{2})?)?\s*$/; // spec: read as UTC
   const HAS_ZONE = /(Z|[+-]\d{2}:?\d{2}|\b(?:UTC|GMT|UT)\b[+-]?\d{0,4})\s*(\([^)]*\))?\s*$/i;
-  const parseStr = (s) => {
-    const t = RealDate.parse(s);
-    if (Number.isNaN(t)) return NaN;
-    if (DATE_ONLY_ISO.test(s) || HAS_ZONE.test(s) || /\b(?:UTC|GMT)\b/i.test(s)) return t;
-    // The browser read it as device-local wall time; re-read that wall time as PKT.
-    const deviceTzo = new RealDate(t).getTimezoneOffset.call(new RealDate(t)); // original, minutes
-    return t - deviceTzo * 60000 - PKT_MS;
-  };
-
-  // keep the device's real offset getter for parseStr before we override it
+  // Keep the device's real offset getter (before it is overridden below).
   const realGetTimezoneOffset = P.getTimezoneOffset;
   const deviceTzoAt = (t) => realGetTimezoneOffset.call(new RealDate(t));
   const parseString = (s) => {
     const t = RealDate.parse(s);
     if (Number.isNaN(t)) return NaN;
     if (DATE_ONLY_ISO.test(s) || HAS_ZONE.test(s) || /\b(?:UTC|GMT)\b/i.test(s)) return t;
+    // The browser read it as device-local wall time; re-read that wall time as PKT.
     return t - deviceTzoAt(t) * 60000 - PKT_MS;
   };
-  void parseStr;
 
   // ── 2. Date constructor: server "now", PKT for local fields/strings ─────
   function BeanDate(...args) {
