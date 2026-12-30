@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
     const offerEmoji = { discount: '🏷️', bonus_points: '⭐', free_item: '🎁', challenge: '🏆', recommendation: '💡' };
     const emoji = offerEmoji[offer.offer_type] || '🎉';
     const expiryText = offer.expiry_date
-      ? `\n⏳ Expires: ${new Date(offer.expiry_date).toLocaleDateString('en-PK', { day: 'numeric', month: 'short' })}`
+      ? `\n⏳ Expires: ${new Date(offer.expiry_date).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', timeZone: 'Asia/Karachi' })}`
       : '';
     const bonusText = offer.points_bonus ? `\n🌟 +${offer.points_bonus} bonus points!` : '';
     const discountText = offer.discount_percentage ? `\n💰 ${offer.discount_percentage}% off!` : '';
