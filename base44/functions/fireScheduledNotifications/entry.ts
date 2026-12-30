@@ -31,7 +31,11 @@ Deno.serve(async (req) => {
     let fired = 0;
     for (const notif of due) {
       try {
-        const res = await base44.asServiceRole.functions.invoke('sendPushNotification', {
+        // Invoke as the caller (the admin running this scheduler), not as the service role:
+        // sendPushNotification requires an admin user, and a service-role call is rejected (403),
+        // which made every scheduled push fail with 0 sent.
+        const res = await base44.functions.invoke('sendPushNotification', {
+          notification_id: notif.id,
           title: notif.title,
           body: notif.body,
           audience: notif.audience || 'all',
