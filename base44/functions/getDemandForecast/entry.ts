@@ -19,13 +19,14 @@ Deno.serve(async (req) => {
       items = await base44.asServiceRole.entities.InventoryItem.list('-name', 200);
     }
 
-    const today = new Date();
+    // Today as a Pakistan calendar day (the server runs on UTC).
+    const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000);
 
-    // Dates for the same day-of-week across last 4 weeks
+    // Dates (PKT) for the same day-of-week across last 4 weeks
     const targetDates = [];
     for (let w = 1; w <= 4; w++) {
-      const d = new Date(today);
-      d.setDate(d.getDate() - (7 * w));
+      const d = new Date(todayPkt);
+      d.setUTCDate(d.getUTCDate() - (7 * w));
       targetDates.push(d.toISOString().slice(0, 10));
     }
 
@@ -41,8 +42,8 @@ Deno.serve(async (req) => {
       const weeklyData = [];
 
       for (const dateStr of targetDates) {
-        const dayStart = new Date(dateStr + 'T00:00:00Z');
-        const dayEnd = new Date(dateStr + 'T23:59:59.999Z');
+        const dayStart = new Date(dateStr + 'T00:00:00+05:00');
+        const dayEnd = new Date(dateStr + 'T23:59:59.999+05:00');
 
         let dayDeduction = 0;
         for (const tx of transactions) {
