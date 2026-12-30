@@ -24,13 +24,14 @@ export default async function(req) {
     }
 
     // Generate a readable, collision-resistant invoice number.
-    const now = new Date();
-    const yy = String(now.getFullYear()).slice(-2);
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mi = String(now.getMinutes()).padStart(2, '0');
-    const ss = String(now.getSeconds()).padStart(2, '0');
+    // In Pakistan time (the server runs on UTC).
+    const now = new Date(Date.now() + 5 * 60 * 60 * 1000);
+    const yy = String(now.getUTCFullYear()).slice(-2);
+    const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(now.getUTCDate()).padStart(2, '0');
+    const hh = String(now.getUTCHours()).padStart(2, '0');
+    const mi = String(now.getUTCMinutes()).padStart(2, '0');
+    const ss = String(now.getUTCSeconds()).padStart(2, '0');
     const invoice_number = 'INV-' + yy + mm + dd + '-' + hh + mi + ss;
 
     const computedItems = items.map((it) => {
