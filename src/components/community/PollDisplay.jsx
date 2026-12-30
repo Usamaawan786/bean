@@ -4,6 +4,7 @@ import { Clock, Users } from "lucide-react";
 import { base44 } from "@/api/base44Client";
 import { toast } from "sonner";
 
+// Poll options arrive sanitized: { id, text, count, voters: [{name, picture}], my_vote }
 function VoterAvatars({ voters, limit = 5 }) {
   if (!voters?.length) return null;
   const shown = voters.slice(0, limit);
@@ -11,7 +12,7 @@ function VoterAvatars({ voters, limit = 5 }) {
     <div className="flex items-center -space-x-1.5">
       {shown.map((v, i) => (
         <div
-          key={v.email}
+          key={`${v.name}-${i}`}
           className="w-5 h-5 rounded-full border-2 border-white overflow-hidden flex-shrink-0 bg-[#F5EBE8] flex items-center justify-center"
           style={{ zIndex: shown.length - i }}
           title={v.name}
@@ -39,57 +40,46 @@ export default function PollDisplay({ post, currentUser }) {
   const [voting, setVoting] = useState(false);
 
   const options = localOptions;
-  const totalVotes = options.reduce((sum, o) => sum + (o.voted_by?.length || 0), 0);
+  const totalVotes = options.reduce((sum, o) => sum + (o.count || 0), 0);
 
-  const myVoteOptionId = options.find(o =>
-    o.voted_by?.some(v => v.email === currentUser?.email)
-  )?.id;
-
+  const myVoteOptionId = options.find(o => o.my_vote)?.id;
   const hasVoted = !!myVoteOptionId;
   const isPollEnded = post.poll_ends_at && new Date(post.poll_ends_at) < new Date();
   const showResults = hasVoted || isPollEnded || !currentUser;
 
   const getPercent = (option) => {
     if (totalVotes === 0) return 0;
-    return Math.round(((option.voted_by?.length || 0) / totalVotes) * 100);
+    return Math.round(((option.count || 0) / totalVotes) * 100);
   };
 
   const winningId = options.reduce((best, o) => {
-    const bestCount = options.find(x => x.id === best)?.voted_by?.length || 0;
-    return (o.voted_by?.length || 0) > bestCount ? o.id : best;
+    const bestCount = options.find(x => x.id === best)?.count || 0;
+    return (o.count || 0) > bestCount ? o.id : best;
   }, options[0]?.id);
 
   const handleVote = async (optionId) => {
     if (!currentUser?.email || voting || isPollEnded) return;
 
-    const voterData = {
-      email: currentUser.email,
-      name: currentUser.display_name || currentUser.full_name || currentUser.email.split("@")[0],
-      picture: currentUser.profile_picture || null
-    };
-
     // Optimistic update immediately
     const optimisticOptions = options.map(o => {
-      const filteredVoters = (o.voted_by || []).filter(v => v.email !== currentUser.email);
+      const wasMine = !!o.my_vote;
       if (o.id === optionId) {
-        const alreadyVotedHere = (o.voted_by || []).some(v => v.email === currentUser.email);
-        return alreadyVotedHere
-          ? { ...o, voted_by: filteredVoters }
-          : { ...o, voted_by: [...filteredVoters, voterData] };
+        return wasMine
+          ? { ...o, my_vote: false, count: Math.max(0, (o.count || 0) - 1) }
+          : { ...o, my_vote: true, count: (o.count || 0) + 1 };
       }
-      return { ...o, voted_by: filteredVoters };
+      return wasMine ? { ...o, my_vote: false, count: Math.max(0, (o.count || 0) - 1) } : o;
     });
     setLocalOptions(optimisticOptions);
 
     setVoting(true);
     try {
       const res = await base44.functions.invoke("voteOnPoll", { postId: post.id, optionId });
-      // Use server response to confirm final state
+      // Server returns the public poll state (counts and names only, no emails)
       if (res?.data?.poll_options) {
         setLocalOptions(res.data.poll_options);
       }
     } catch (e) {
-      // Revert on error
       setLocalOptions(post.poll_options || []);
       toast.error("Failed to register vote");
     } finally {
@@ -109,7 +99,7 @@ export default function PollDisplay({ post, currentUser }) {
         const pct = getPercent(option);
         const isMyVote = option.id === myVoteOptionId;
         const isWinner = showResults && option.id === winningId && totalVotes > 0;
-        const voters = option.voted_by || [];
+        const voters = option.voters || [];
 
         return (
           <div key={option.id} className="relative">
@@ -182,8 +172,8 @@ export default function PollDisplay({ post, currentUser }) {
                 >
                   <p className="text-xs font-semibold text-[#8B7355] mb-2">Voted for "{option.text}"</p>
                   <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {voters.map(v => (
-                      <div key={v.email} className="flex items-center gap-2">
+                    {voters.map((v, i) => (
+                      <div key={`${v.name}-${i}`} className="flex items-center gap-2">
                         <div className="w-6 h-6 rounded-full overflow-hidden bg-[#F5EBE8] flex items-center justify-center flex-shrink-0">
                           {v.picture
                             ? <img src={v.picture} alt={v.name} className="w-full h-full object-cover" />

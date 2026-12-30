@@ -107,9 +107,9 @@ function StatusBadge({ status }) {
 }
 
 function DropCard({ drop, onEdit, onDelete, onActivate, onEnd, onNotifyAll }) {
-  const claimedCount = (drop.claimed_by || []).length;
   const total = drop.total_items || 0;
   const remaining = drop.items_remaining ?? total;
+  const claimedCount = Math.max(0, total - remaining);
   const pct = total > 0 ? Math.round(((total - remaining) / total) * 100) : 0;
   const [sendingPush, setSendingPush] = useState(false);
 
@@ -324,7 +324,7 @@ export default function AdminFlashDrops() {
   const stats = {
     live: activeDrops.length,
     scheduled: upcomingDrops.length,
-    totalClaims: drops.reduce((s, d) => s + (d.claimed_by?.length || 0), 0),
+    totalClaims: drops.reduce((s, d) => s + Math.max(0, (d.total_items || 0) - (d.items_remaining ?? d.total_items ?? 0)), 0),
     ended: endedDrops.length,
   };
 

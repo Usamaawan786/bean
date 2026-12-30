@@ -47,9 +47,7 @@ export default function Home() {
   const handleClaimDrop = async (drop) => {
     if (!user) return;
 
-    const newClaimedBy = [...(drop.claimed_by || []), user.email];
     await base44.entities.FlashDrop.update(drop.id, {
-      claimed_by: newClaimedBy,
       items_remaining: Math.max(0, (drop.items_remaining || drop.total_items) - 1)
     });
 

@@ -7,63 +7,16 @@ let cacheTime = 0;
 const CACHE_TTL = 60 * 1000; // 1 minute
 
 
+// Members come from a sanitized directory: names and pictures only, no emails.
 async function fetchAllTaggableUsers() {
   if (cachedUsers && Date.now() - cacheTime < CACHE_TTL) return cachedUsers;
-
-  const userMap = {};
-
-  // Pull unique authors from recent posts — covers all users including admins who may lack a Customer record
-  try {
-    const posts = await base44.entities.CommunityPost.list("-created_date", 200);
-    for (const p of posts) {
-      if (!p.author_email || !p.author_name) continue;
-      if (!userMap[p.author_email]) {
-        userMap[p.author_email] = {
-          email: p.author_email,
-          display_name: p.author_name,
-          profile_picture: p.author_profile_picture || null,
-          is_bean_official: false,
-          tier: null,
-        };
-      } else if (!userMap[p.author_email].profile_picture && p.author_profile_picture) {
-        userMap[p.author_email].profile_picture = p.author_profile_picture;
-      }
-    }
-  } catch { /* best-effort */ }
-
-  // Fetch customers (has display_name, profile_picture, is_bean_official, tier)
-  // Now that read RLS is open, this returns all customers
-  try {
-    const customers = await base44.entities.Customer.list("-created_date", 300);
-    for (const c of customers) {
-      const email = c.user_email || c.created_by;
-      if (!email) continue;
-      const displayName = c.display_name;
-      if (userMap[email]) {
-        // Enrich existing entry from Customer record
-        if (displayName) userMap[email].display_name = displayName;
-        if (c.profile_picture) userMap[email].profile_picture = c.profile_picture;
-        if (c.is_bean_official) userMap[email].is_bean_official = true;
-        if (c.tier) userMap[email].tier = c.tier;
-      } else if (displayName) {
-        userMap[email] = {
-          email,
-          display_name: displayName,
-          profile_picture: c.profile_picture || null,
-          is_bean_official: !!c.is_bean_official,
-          tier: c.tier || null,
-          customer_id: c.id,
-        };
-      }
-    }
-  } catch { /* best-effort */ }
-
-  cachedUsers = Object.values(userMap).filter(u => u.display_name);
+  const res = await base44.functions.invoke("getCommunityData", { action: "directory" });
+  cachedUsers = (res?.data?.directory || []).filter(u => u.display_name && u.user_id);
   cacheTime = Date.now();
   return cachedUsers;
 }
 
-export default function MentionTextarea({ value, onChange, onMentionsChange, placeholder, className, currentUserEmail }) {
+export default function MentionTextarea({ value, onChange, onMentionsChange, placeholder, className, currentUserEmail, currentUserId }) {
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [mentionStart, setMentionStart] = useState(-1);
@@ -96,7 +49,8 @@ export default function MentionTextarea({ value, onChange, onMentionsChange, pla
             // Filter by query, exclude self
             const filtered = all
               .filter(u => {
-                if (u.email === currentUserEmail) return false;
+                if (currentUserId && u.user_id === currentUserId) return false;
+                if (!currentUserId && u.display_name === currentUserEmail) return false;
                 const name = u.display_name.toLowerCase();
                 if (query.length === 0) return true;
                 return name.includes(query) || name.startsWith(query);
@@ -136,9 +90,9 @@ export default function MentionTextarea({ value, onChange, onMentionsChange, pla
     const tag = `@${tagName}`;
     const newVal = `${textBefore}${tag} ${textAfter}`;
 
-    // Store the email mapping internally so the parent can resolve it for notifications
+    // Store the member id internally so the parent can notify them server-side
     const key = tagName.toLowerCase();
-    mentionMapRef.current[key] = user.email;
+    mentionMapRef.current[key] = user.user_id;
     if (onMentionsChange) onMentionsChange({ ...mentionMapRef.current });
 
     onChange(newVal);

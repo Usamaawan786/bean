@@ -7,7 +7,7 @@ import MentionTextarea from "./MentionTextarea";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 
-export default function PostComposer({ onPost, userName, currentUserEmail }) {
+export default function PostComposer({ onPost, userName, currentUserEmail, currentUserId }) {
   const [content, setContent] = useState("");
   const [mentionMap, setMentionMap] = useState({});
   const [imageUrl, setImageUrl] = useState("");
@@ -296,6 +296,7 @@ export default function PostComposer({ onPost, userName, currentUserEmail }) {
               placeholder="Share your coffee moment... (use @ to tag someone)"
               className="min-h-[100px] w-full border border-[#E8DED8] rounded-2xl p-3 text-sm text-[#5C4A3A] placeholder-[#C9B8A6] resize-none focus:outline-none focus:border-[#8B7355] focus:ring-1 focus:ring-[#8B7355]"
               currentUserEmail={currentUserEmail}
+              currentUserId={currentUserId}
             />
 
             {imageUrl && (

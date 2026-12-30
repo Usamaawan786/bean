@@ -233,7 +233,12 @@ export default function NotificationBell({ userEmail }) {
                           if (item.deep_link) {
                             navigate(item.deep_link);
                           } else if (type === "follow" && item.from_email) {
-                            navigate(`/UserProfile?email=${encodeURIComponent(item.from_email)}`);
+                            // Resolve the member id first so no email lands in the address bar
+                            const res = await base44.functions
+                              .invoke("getCommunityData", { action: "profile", email: item.from_email })
+                              .catch(() => null);
+                            const memberId = res?.data?.profile?.user_id;
+                            navigate(memberId ? `/UserProfile?u=${encodeURIComponent(memberId)}` : "/Community");
                           } else if (type === "offer") {
                             navigate("/Rewards");
                           } else if (type === "announcement" && !item.post_id) {

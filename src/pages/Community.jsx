@@ -87,38 +87,16 @@ export default function Community() {
     loadUser();
   }, []);
 
+  // The feed is served by a sanitized read that never returns an email address,
+  // so it is safe for signed-out visitors and other members alike.
   const { data: allPosts = [], isLoading } = useQuery({
     queryKey: ["community-posts"],
-    queryFn: () => base44.entities.CommunityPost.list("-created_date", 50),
-    staleTime: 30000, // real-time subscription handles live updates
+    queryFn: async () => {
+      const res = await base44.functions.invoke("getCommunityData", { action: "feed", limit: 50 });
+      return res?.data?.posts || [];
+    },
+    staleTime: 30000,
   });
-
-  // Real-time subscription so likes/comments from other users appear instantly
-  useEffect(() => {
-    const unsub = base44.entities.CommunityPost.subscribe((event) => {
-      queryClient.setQueryData(["community-posts"], (prev = []) => {
-        if (event.type === "create") return [event.data, ...prev.filter(p => p.id !== event.data.id)];
-        if (event.type === "update") {
-          return prev.map(p => {
-            if (p.id !== event.id) return p;
-            // If a like mutation is in-flight for this post, skip overwriting liked_by
-            if (pendingLikes.current.has(event.id)) return p;
-            return {
-              ...p,
-              ...event.data,
-              liked_by: event.data.liked_by,
-              likes_count: event.data.liked_by?.length ?? 0,
-              comments_count: event.data.comments_count ?? p.comments_count,
-              author_badges: event.data.author_badges ?? p.author_badges
-            };
-          });
-        }
-        if (event.type === "delete") return prev.filter(p => p.id !== event.id);
-        return prev;
-      });
-    });
-    return () => unsub();
-  }, [queryClient]);
 
 
 
@@ -131,35 +109,36 @@ export default function Community() {
 
   const { data: targetPostFetch = [] } = useQuery({
     queryKey: ["community-target-post", targetPostId],
-    queryFn: () => base44.entities.CommunityPost.filter({ id: targetPostId }),
+    queryFn: async () => {
+      const res = await base44.functions.invoke("getCommunityData", { action: "post", postId: targetPostId });
+      return res?.data?.post ? [res.data.post] : [];
+    },
     enabled: !!targetPostId,
   });
 
   const { data: customers = [] } = useQuery({
     queryKey: ["community-customers"],
     queryFn: () => base44.entities.Customer.list("-created_date", 500),
+    // Only a signed-in member has a customer record to read; keeps visitors' payload empty.
+    enabled: !!user?.email,
   });
-
-  // Map customer by email for badge lookups
-  const customerByEmail = {};
-  customers.forEach(c => { if (c.created_by) customerByEmail[c.created_by] = c; });
 
   const handleRefresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ["community-posts"] });
   };
 
-  // Filter out hidden/removed posts and posts from blocked users
+  // Filter out hidden/removed posts and posts from blocked users (by user id)
   const blockedUsers = user?.blocked_users || [];
   const allFilteredPosts = allPosts.filter(post =>
     post.moderation_status !== "hidden" &&
     post.moderation_status !== "removed" &&
-    !blockedUsers.includes(post.author_email)
+    !blockedUsers.includes(post.author_user_id)
   );
 
   const following = user?.following || [];
   const savedPostIds = user?.saved_posts || [];
   const feedFiltered = feedTab === "following"
-    ? allFilteredPosts.filter(p => following.includes(p.author_email))
+    ? allFilteredPosts.filter(p => following.includes(p.author_user_id))
     : feedTab === "saved"
     ? allFilteredPosts.filter(p => savedPostIds.includes(p.id))
     : allFilteredPosts;
@@ -173,7 +152,7 @@ export default function Community() {
   // the initial page of posts (respecting moderation/block filters)
   if (targetPostId && !posts.some(p => p.id === targetPostId)) {
     const fetched = targetPostFetch[0];
-    if (fetched && fetched.moderation_status !== "hidden" && fetched.moderation_status !== "removed" && !blockedUsers.includes(fetched.author_email)) {
+    if (fetched && fetched.moderation_status !== "hidden" && fetched.moderation_status !== "removed" && !blockedUsers.includes(fetched.author_user_id)) {
       posts = [fetched, ...posts];
     }
   }
@@ -221,6 +200,7 @@ Respond with JSON indicating if the content is safe or should be flagged.`,
       const { _mentionMap, ...cleanPostData } = postData;
       return base44.entities.CommunityPost.create({
         ...cleanPostData,
+        author_user_id: user.id,
         author_email: user.email,
         author_name: myCustomer?.is_bean_official ? (myCustomer.display_name || "Bean") : (user.display_name || user.full_name || user.email.split("@")[0]),
         author_profile_picture: user.profile_picture || null,
@@ -246,67 +226,36 @@ Respond with JSON indicating if the content is safe or should be flagged.`,
         })
         .catch(() => {});
 
-      // _mentionMap is { nameKey: email } built by MentionTextarea — no name parsing needed
+      // _mentionMap is { nameKey: memberId } built by MentionTextarea. The server
+      // resolves each member and sends the mention notification.
       const mentionMap = postData._mentionMap || {};
-      const mentionedEmails = Object.values(mentionMap);
-      if (!mentionedEmails.length) return;
+      const mentionedUserIds = [...new Set(Object.values(mentionMap).filter(Boolean))];
+      if (!mentionedUserIds.length) return;
 
-      const myCustomer = customers.find(c => c.created_by === user.email || c.user_email === user.email);
-      const fromName = myCustomer?.is_bean_official
-        ? (myCustomer.display_name || "Bean")
-        : (user.display_name || user.full_name || user.email.split("@")[0]);
-
-      const notified = new Set();
-      for (const toEmail of mentionedEmails) {
-        if (!toEmail || toEmail.toLowerCase() === user.email.toLowerCase() || notified.has(toEmail)) continue;
-        notified.add(toEmail);
-        base44.functions.invoke("notifyCommunityActivity", {
-          type: "mention",
-          toEmail,
-          fromEmail: user.email,
-          fromName,
-          fromPicture: user.profile_picture || null,
+      base44.functions
+        .invoke("communityComment", {
+          action: "notifyMentions",
           postId: newPost?.id || null,
-          message: `${fromName} mentioned you in a post ☕`,
-        }).catch(() => {});
-      }
+          userIds: mentionedUserIds,
+        })
+        .catch(() => {});
     }
   });
 
   const likeMutation = useMutation({
     mutationFn: async ({ post, currentUser }) => {
       if (!currentUser?.email) throw new Error("Not authenticated");
-      const currentLikedBy = Array.isArray(post.liked_by) ? post.liked_by : [];
-      const isLiked = currentLikedBy.includes(currentUser.email);
-
-      // Use backend function to bypass RLS
+      // The function also notifies the author, so their email never reaches this page.
       await base44.functions.invoke("likePost", { postId: post.id });
-
-      if (!isLiked && post.author_email && post.author_email !== currentUser.email) {
-        base44.functions.invoke("notifyCommunityActivity", {
-          type: "like",
-          toEmail: post.author_email,
-          fromEmail: currentUser.email,
-          fromName: (() => { const c = customers.find(x => x.created_by === currentUser.email || x.user_email === currentUser.email); return c?.is_bean_official ? (c.display_name || "Bean") : (currentUser.display_name || currentUser.full_name || currentUser.email.split("@")[0]); })(),
-          fromPicture: currentUser.profile_picture || null,
-          postId: post.id,
-          postLikesCount: currentLikedBy.length + (isLiked ? -1 : 1),
-        }).catch(() => {});
-      }
     },
     onMutate: async ({ post, currentUser }) => {
       if (!currentUser?.email) return;
       pendingLikes.current.add(post.id);
       await queryClient.cancelQueries({ queryKey: ["community-posts"] });
       const previous = queryClient.getQueryData(["community-posts"]);
-      const currentLikedBy = Array.isArray(post.liked_by) ? post.liked_by : [];
-      const isLiked = currentLikedBy.includes(currentUser.email);
-      const newLikedBy = isLiked
-        ? currentLikedBy.filter(e => e !== currentUser.email)
-        : [...currentLikedBy, currentUser.email];
       queryClient.setQueryData(["community-posts"], old =>
         old?.map(p => p.id === post.id
-          ? { ...p, liked_by: newLikedBy, likes_count: newLikedBy.length }
+          ? { ...p, i_liked: !post.i_liked, likes_count: (post.likes_count || 0) + (post.i_liked ? -1 : 1) }
           : p
         )
       );
@@ -323,10 +272,8 @@ Respond with JSON indicating if the content is safe or should be flagged.`,
 
   const deletePostMutation = useMutation({
     mutationFn: async (post) => {
-      await base44.entities.CommunityPost.delete(post.id);
-      // Also delete all comments for this post
-      const comments = await base44.entities.Comment.filter({ post_id: post.id });
-      await Promise.all(comments.map(c => base44.entities.Comment.delete(c.id)));
+      // Deletes the post and its comments in one guarded server-side step.
+      await base44.functions.invoke("communityComment", { action: "deleteThread", postId: post.id });
     },
     onMutate: async (post) => {
       await queryClient.cancelQueries({ queryKey: ["community-posts"] });
@@ -361,20 +308,20 @@ Respond with JSON indicating if the content is safe or should be flagged.`,
     }
   });
 
-  const handleBlockUser = async (userEmailToBlock) => {
+  const handleBlockUser = async (userIdToBlock) => {
     const currentBlockedUsers = user.blocked_users || [];
     await base44.auth.updateMe({
-      blocked_users: [...currentBlockedUsers, userEmailToBlock]
+      blocked_users: [...new Set([...currentBlockedUsers, userIdToBlock])]
     });
     const updatedUser = await base44.auth.me();
     setUser(updatedUser);
     await queryClient.invalidateQueries({ queryKey: ["community-posts"] });
   };
 
-  const handleFollow = async (targetEmail) => {
+  const handleFollow = async (targetUserId) => {
     if (!user) return;
-    const isFollowing = (user.following || []).includes(targetEmail);
-    await base44.functions.invoke("followUser", { targetEmail, action: isFollowing ? "unfollow" : "follow" });
+    const isFollowing = (user.following || []).includes(targetUserId);
+    await base44.functions.invoke("followUser", { targetUserId, action: isFollowing ? "unfollow" : "follow" });
     const updatedUser = await base44.auth.me();
     setUser(updatedUser);
   };
@@ -473,6 +420,7 @@ Respond with JSON indicating if the content is safe or should be flagged.`,
               onPost={createPostMutation.mutate}
               userName={user?.display_name || user?.full_name}
               currentUserEmail={user?.email}
+              currentUserId={user?.id}
             />
           ) : (
             <div className="bg-white rounded-3xl border border-[#E8DED8] p-6 text-center">
@@ -516,7 +464,6 @@ Respond with JSON indicating if the content is safe or should be flagged.`,
                     currentUser={user}
                     currentUserFollowing={user?.following || []}
                     currentUserSavedPosts={user?.saved_posts || []}
-                    authorBadges={getBadgesForCustomer(customerByEmail[post.author_email])}
                     onLike={(post) => likeMutation.mutate({ post, currentUser: user })}
                     onReport={reportPostMutation.mutate}
                     onReaction={(post, emoji) => reactionMutation.mutate({ post, emoji })}

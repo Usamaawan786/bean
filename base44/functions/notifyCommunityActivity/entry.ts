@@ -103,7 +103,7 @@ Deno.serve(async (req) => {
     if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
     const payload = await req.json();
-    const { type, toEmail, fromEmail, fromName, fromPicture, postId, postLikesCount, message } = payload;
+    const { type, toEmail, fromEmail, fromUserId, fromName, fromPicture, postId, postLikesCount, message } = payload;
 
     if (!type || !toEmail) {
       return Response.json({ error: "Missing required fields" }, { status: 400 });
@@ -234,8 +234,10 @@ Deno.serve(async (req) => {
         last_push_at: now
       });
 
-      // Push for follows — always send (not too frequent)
-      await sendPushToUser(toEmail, "New Follower! 👋", notifMessage, `/UserProfile?email=${encodeURIComponent(fromEmail)}`, base44, serviceAccount, accessToken);
+      // Push for follows — always send (not too frequent).
+      // Deep link uses the follower's user id, never their email address.
+      const followLink = fromUserId ? `/UserProfile?u=${encodeURIComponent(fromUserId)}` : "/Community";
+      await sendPushToUser(toEmail, "New Follower! 👋", notifMessage, followLink, base44, serviceAccount, accessToken);
 
       return Response.json({ success: true, type: "follow_sent" });
 

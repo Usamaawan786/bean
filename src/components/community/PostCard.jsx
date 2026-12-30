@@ -1,6 +1,4 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
 import { motion, AnimatePresence } from "framer-motion";
 import UserBadge from "./UserBadge";
 import BeanVerifiedBadge from "./BeanVerifiedBadge";
@@ -22,27 +20,13 @@ const postTypeConfig = {
 
 const reactionEmojis = ["☕", "❤️", "😍", "👍", "🔥"];
 
-function renderContent(content, nameToEmail = {}) {
+function renderContent(content) {
   if (!content) return null;
-  // Match encoded @Name[email] OR plain @Word (no spaces — single word names only)
-  const parts = content.split(/(#\w+|@\w+(?:\s\w+)*(?:\[[^\]]*\])?)/g);
+  // Mentions and tags are styled as text — the feed never carries an email to link with.
+  const parts = content.split(/(#\w+|@\w+(?:\s\w+)*)/g);
   return parts.map((part, i) => {
     if (part.startsWith('#')) return <span key={i} className="text-[#8B7355] font-medium">{part}</span>;
-    if (part.startsWith('@')) {
-      const emailMatch = part.match(/\[([^\]]+)\]$/);
-      const display = part.replace(/\[[^\]]*\]$/, "").trim();
-      const name = display.replace(/^@/, "").trim();
-      // Prefer encoded email, fall back to name lookup
-      const email = emailMatch ? emailMatch[1] : nameToEmail[name.toLowerCase()];
-      if (email) {
-        return (
-          <Link key={i} to={`/UserProfile?email=${encodeURIComponent(email)}`} className="text-[#8B7355] font-semibold hover:underline">
-            {display}
-          </Link>
-        );
-      }
-      return <span key={i} className="text-[#8B7355] font-semibold">{display}</span>;
-    }
+    if (part.startsWith('@')) return <span key={i} className="text-[#8B7355] font-semibold">{part}</span>;
     return part;
   });
 }
@@ -63,38 +47,19 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState(post.content || "");
   const [savingEdit, setSavingEdit] = useState(false);
-  const isOwnPost = post.author_email === currentUserEmail;
-  const isFollowingAuthor = currentUserFollowing.includes(post.author_email);
+  const isOwnPost = !!post.is_mine;
+  const isFollowingAuthor = !!post.author_user_id && currentUserFollowing.includes(post.author_user_id);
   const isSaved = currentUserSavedPosts.includes(post.id);
   const config = postTypeConfig[post.post_type] || postTypeConfig.general;
   const Icon = config.icon;
 
-  // Always derive liked state and count from liked_by array — single source of truth
-  const likedBy = Array.isArray(post.liked_by) ? post.liked_by : [];
-  const isLiked = likedBy.includes(currentUserEmail);
-  const displayLikesCount = likedBy.length;
+  // Liked state and counts come pre-computed from the sanitized feed
+  const isLiked = !!post.i_liked;
+  const displayLikesCount = post.likes_count || 0;
 
-  // Build name→email lookup for plain @mentions
-  const { data: customers = [] } = useQuery({
-    queryKey: ["customers-name-lookup"],
-    queryFn: () => base44.entities.Customer.list(),
-    staleTime: 300000,
-  });
-  const nameToEmail = {};
-  customers.forEach(c => {
-    if (c.display_name && c.user_email) nameToEmail[c.display_name.toLowerCase()] = c.user_email;
-  });
-
-  // Eagerly fetch real comment count (includes replies) so the icon is always accurate
-  const { data: allComments } = useQuery({
-    queryKey: ["comments", post.id],
-    queryFn: () => base44.entities.Comment.filter({ post_id: post.id }, "created_date"),
-    staleTime: 30000,
-  });
-
-  // Comment count: use live count > fetched count > stored count
-  const fetchedCount = allComments ? allComments.length : null;
-  const commentCount = liveCommentCount !== null ? liveCommentCount : (fetchedCount !== null ? fetchedCount : (post.comments_count || 0));
+  // Comment count comes from the feed; a live count wins while the thread is open
+  const firstComment = post.top_comment || null;
+  const commentCount = liveCommentCount !== null ? liveCommentCount : (post.comments_count || 0);
 
   const handleCountChange = useCallback((count) => {
     liveCountRef.current = count;
@@ -107,7 +72,7 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
   }, [autoOpenComments]);
 
   const isFlagged = post.moderation_status === "flagged" || post.moderation_status === "pending";
-  const hasReported = post.reported_by?.includes(currentUserEmail);
+  const hasReported = !!post.has_reported;
 
   const longPressTimer = useRef(null);
   const longPressTriggered = useRef(false);
@@ -142,14 +107,11 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
     setShowReactions(false);
   };
 
-  const getTotalReactions = () => {
-    if (!post.reactions) return 0;
-    return Object.values(post.reactions).reduce((sum, users) => sum + (users?.length || 0), 0);
-  };
+  const reactionCounts = post.reaction_counts || {};
+  const getTotalReactions = () =>
+    Object.values(reactionCounts).reduce((sum, count) => sum + (count || 0), 0);
 
-  const hasUserReacted = (emoji) => {
-    return post.reactions?.[emoji]?.includes(currentUserEmail);
-  };
+  const hasUserReacted = (emoji) => (post.my_reactions || []).includes(emoji);
 
   return (
     <motion.div
@@ -187,14 +149,14 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 flex-wrap">
-            <Link to={`/UserProfile?email=${encodeURIComponent(post.author_email)}`} className="font-semibold text-[#5C4A3A] hover:text-[#8B7355] transition-colors flex items-center gap-1">
+            <Link to={post.author_user_id ? `/UserProfile?u=${encodeURIComponent(post.author_user_id)}` : "#"} className="font-semibold text-[#5C4A3A] hover:text-[#8B7355] transition-colors flex items-center gap-1">
               {post.author_name || "Coffee Lover"}
-              {post.author_email === "usamaameer309@gmail.com" && <BeanVerifiedBadge />}
+              {post.is_bean_official && <BeanVerifiedBadge />}
             </Link>
-            {post.author_email !== "usamaameer309@gmail.com" && badges.map(b => <UserBadge key={b} badgeKey={b} />)}
-            {currentUserEmail && post.author_email !== currentUserEmail && onFollow && (
+            {!post.is_bean_official && badges.map(b => <UserBadge key={b} badgeKey={b} />)}
+            {currentUserEmail && !isOwnPost && post.author_user_id && onFollow && (
               <button
-                onClick={() => onFollow(post.author_email)}
+                onClick={() => onFollow(post.author_user_id)}
                 className={`flex items-center gap-1 text-xs px-2 py-0.5 rounded-full transition-colors ${
                   isFollowingAuthor ? "bg-[#F5EBE8] text-[#8B7355]" : "bg-[#8B7355] text-white hover:bg-[#6B5744]"
                 }`}
@@ -229,7 +191,7 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
                 <>
                   {isAdmin && (
                     <motion.button whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}
-                      onClick={() => navigate(`/AdminChat?user=${encodeURIComponent(post.author_email)}`)}
+                      onClick={() => navigate(`/AdminChat?user=${encodeURIComponent(post.admin_author_email || "")}`)}
                       className="p-1.5 rounded-lg text-[#C9B8A6] hover:bg-[#F5EBE8] hover:text-[#8B7355] transition-colors" title="Message user (Admin)">
                       <MessageSquare className="h-3.5 w-3.5" />
                     </motion.button>
@@ -274,7 +236,7 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
               </div>
             </div>
           ) : (
-            <p className="mt-2 text-[#6B5744] whitespace-pre-wrap leading-relaxed">{renderContent(post.content, nameToEmail)}</p>
+            <p className="mt-2 text-[#6B5744] whitespace-pre-wrap leading-relaxed">{renderContent(post.content)}</p>
           )}
           
           {post.image_url && (
@@ -308,8 +270,8 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
           {/* Reactions Preview */}
           {getTotalReactions() > 0 && (
             <div className="mt-3 flex items-center gap-1 flex-wrap">
-              {Object.entries(post.reactions || {}).map(([emoji, users]) => 
-                users?.length > 0 && (
+              {Object.entries(reactionCounts).map(([emoji, count]) =>
+                count > 0 && (
                   <motion.button
                     key={emoji}
                     whileHover={{ scale: 1.1 }}
@@ -321,7 +283,7 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
                     }`}
                   >
                     <span>{emoji}</span>
-                    <span>{users.length}</span>
+                    <span>{count}</span>
                   </motion.button>
                 )
               )}
@@ -398,7 +360,7 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
           </div>
 
           {/* Report Confirmation Dialog */}
-          {showReportConfirm && post.author_email !== currentUserEmail && (
+          {showReportConfirm && !isOwnPost && (
             <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
               <motion.div
                 initial={{ opacity: 0, scale: 0.9 }}
@@ -443,7 +405,7 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
                 </p>
                 <div className="flex gap-3">
                   <Button onClick={() => setShowBlockConfirm(false)} variant="outline" className="flex-1 rounded-xl">Cancel</Button>
-                  <Button onClick={() => { onBlock(post.author_email); setShowBlockConfirm(false); }} className="flex-1 rounded-xl bg-red-500 hover:bg-red-600">Block</Button>
+                  <Button onClick={() => { onBlock(post.author_user_id); setShowBlockConfirm(false); }} className="flex-1 rounded-xl bg-red-500 hover:bg-red-600">Block</Button>
                 </div>
               </motion.div>
             </div>
@@ -470,8 +432,8 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
           )}
 
           {/* First Comment Preview — shown when comments are collapsed */}
-          {!showComments && allComments && allComments.length > 0 && (() => {
-            const first = allComments[0];
+          {!showComments && firstComment && (() => {
+            const first = firstComment;
             return (
               <button
                 onClick={() => setShowComments(true)}
@@ -488,9 +450,9 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
                   <span className="text-xs font-semibold text-[#5C4A3A]">{first.author_name || "User"} </span>
                   <span className="text-xs text-[#6B5744] line-clamp-2">{first.content}</span>
                 </div>
-                {allComments.length > 1 && (
+                {commentCount > 1 && (
                   <span className="text-xs text-[#C9B8A6] group-hover:text-[#8B7355] self-center whitespace-nowrap ml-1">
-                    +{allComments.length - 1} more
+                    +{commentCount - 1} more
                   </span>
                 )}
               </button>
@@ -505,7 +467,7 @@ export default function PostCard({ post, currentUserEmail, currentUser, currentU
                 animate={{ opacity: 1, height: "auto" }}
                 exit={{ opacity: 0, height: 0 }}
               >
-                <CommentSection postId={post.id} currentUser={currentUser} postAuthorEmail={post.author_email} onCountChange={handleCountChange} />
+                <CommentSection postId={post.id} currentUser={currentUser} onCountChange={handleCountChange} />
               </motion.div>
             )}
           </AnimatePresence>

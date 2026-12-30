@@ -142,7 +142,7 @@ export default function FlashDropCard({ drop, currentUserEmail, onClaim }) {
   const isUpcoming = drop.status === "upcoming";
   const isActive = drop.status === "active";
   const isEnded = drop.status === "ended";
-  const hasClaimed = !!claim || drop.claimed_by?.includes(currentUserEmail);
+  const hasClaimed = !!claim;
   const isRedeemed = claim?.is_redeemed;
   // QR is valid only if claimed, not redeemed, and drop is still in live window
   const isQRValid = claim && !isRedeemed && isActive && isLive;
@@ -207,7 +207,7 @@ export default function FlashDropCard({ drop, currentUserEmail, onClaim }) {
             </div>
             <div className="flex items-center gap-2 text-[#E8DED8]">
               <Users className="h-4 w-4" />
-              <span className="text-sm">{drop.claimed_by?.length || 0} claimed</span>
+              <span className="text-sm">{Math.max(0, (drop.total_items || 0) - (drop.items_remaining ?? drop.total_items ?? 0))} claimed</span>
             </div>
           </div>
 

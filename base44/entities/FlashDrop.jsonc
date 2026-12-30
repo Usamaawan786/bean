@@ -46,13 +46,6 @@
       "default": "upcoming",
       "description": "Current drop status"
     },
-    "claimed_by": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Emails of customers who claimed"
-    },
     "image_url": {
       "type": "string",
       "description": "Image for the drop"

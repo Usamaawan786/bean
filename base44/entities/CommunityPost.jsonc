@@ -2,13 +2,17 @@
   "name": "CommunityPost",
   "type": "object",
   "properties": {
+    "author_user_id": {
+      "type": "string",
+      "description": "Non-email id of the author (the public profile handle). Never expose the email in its place."
+    },
     "author_name": {
       "type": "string",
       "description": "Display name of the author"
     },
     "author_email": {
       "type": "string",
-      "description": "Email of the author"
+      "description": "Email of the author. Private: only the author and admins can read it."
     },
     "author_profile_picture": {
       "type": "string",
@@ -43,7 +47,7 @@
       "items": {
         "type": "string"
       },
-      "description": "List of emails who liked the post"
+      "description": "Private list of emails who liked the post. Never served to the community feed."
     },
     "post_type": {
       "type": "string",
@@ -64,7 +68,7 @@
     },
     "poll_options": {
       "type": "array",
-      "description": "Poll options with vote data",
+      "description": "Poll options with vote data. Voter emails are private.",
       "items": {
         "type": "object",
         "properties": {
@@ -120,7 +124,7 @@
       "items": {
         "type": "string"
       },
-      "description": "Emails of users who reported this post"
+      "description": "Private list of emails of users who reported this post"
     },
     "moderation_notes": {
       "type": "string",
@@ -137,7 +141,7 @@
     },
     "reactions": {
       "type": "object",
-      "description": "Emoji reactions with counts",
+      "description": "Emoji reactions with the private list of emails per emoji",
       "properties": {
         "\u2615": {
           "type": "array",
@@ -193,22 +197,19 @@
     "read": {
       "$or": [
         {
-          "data.moderation_status": "approved"
+          "created_by_id": "{{user.id}}"
         },
         {
           "user_condition": {
             "role": "admin"
           }
-        },
-        {
-          "data.author_email": "{{user.email}}"
         }
       ]
     },
     "update": {
       "$or": [
         {
-          "data.author_email": "{{user.email}}"
+          "created_by_id": "{{user.id}}"
         },
         {
           "user_condition": {
@@ -220,7 +221,7 @@
     "delete": {
       "$or": [
         {
-          "data.author_email": "{{user.email}}"
+          "created_by_id": "{{user.id}}"
         },
         {
           "user_condition": {

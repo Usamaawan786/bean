@@ -42,15 +42,22 @@ export default function FlashDrops() {
     queryFn: () => base44.entities.FlashDrop.filter({ status: "ended" }, "-start_time", 10)
   });
 
+  // Who claimed what lives in FlashDropClaim (private to the member), so the drop
+  // record itself never carries anyone's email.
+  const { data: myClaims = [] } = useQuery({
+    queryKey: ["my-drop-claims", user?.email],
+    queryFn: () => base44.entities.FlashDropClaim.filter({ user_email: user.email }),
+    enabled: !!user?.email,
+  });
+  const claimedDropIds = new Set((myClaims || []).map(c => c.drop_id));
+
   const handleClaimDrop = async (drop) => {
     if (!user) return;
 
-    // Update the drop's claimed list and items remaining
-    const alreadyInList = (drop.claimed_by || []).includes(user.email);
+    // Only the remaining count is public on the drop
+    const alreadyInList = claimedDropIds.has(drop.id);
     if (!alreadyInList) {
-      const newClaimedBy = [...(drop.claimed_by || []), user.email];
       await base44.entities.FlashDrop.update(drop.id, {
-        claimed_by: newClaimedBy,
         items_remaining: Math.max(0, (drop.items_remaining ?? drop.total_items) - 1)
       });
     }
@@ -69,6 +76,7 @@ export default function FlashDrops() {
     }
     
     queryClient.invalidateQueries({ queryKey: ["active-drops"] });
+    queryClient.invalidateQueries({ queryKey: ["my-drop-claims"] });
   };
 
   return (
@@ -188,12 +196,12 @@ export default function FlashDrops() {
                     </div>
                     <div className="text-right text-sm">
                       <div className="font-semibold text-stone-700">
-                        {drop.claimed_by?.length || 0}
+                        {Math.max(0, (drop.total_items || 0) - (drop.items_remaining ?? drop.total_items ?? 0))}
                       </div>
                       <div className="text-stone-500">claimed</div>
                     </div>
                   </div>
-                  {drop.claimed_by?.includes(user?.email) && (
+                  {claimedDropIds.has(drop.id) && (
                     <div className="mt-2 text-xs text-emerald-600 font-medium">
                       ✓ You claimed this drop
                     </div>
