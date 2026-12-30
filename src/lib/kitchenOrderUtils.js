@@ -73,12 +73,21 @@ export async function syncTicketKitchenOrder({ base44, ticketNumber, deltaItems,
 
   if (existingOrder) {
     // Re-read the freshest copy right before appending, so anything the kitchen
-    // marked done since the ticket was resumed is never overwritten.
+    // marked done since the ticket was resumed is never overwritten. The server also
+    // checks (on its own clock) whether this ticket has dropped off the KDS; if so it
+    // closes the old unfinished items first, so only the newly added items show as
+    // pending and old food is never sent to the kitchen again.
     let latest = existingOrder;
     try {
-      const fresh = await base44.entities.KitchenOrder.filter({ id: existingOrder.id });
-      if (fresh && fresh[0]) latest = fresh[0];
-    } catch (e) { /* fall back to the in-memory copy */ }
+      const resp = await base44.functions.invoke("kitchenTicket", { action: "refresh", kitchen_order_id: existingOrder.id });
+      if (resp?.data?.success && resp.data.order) latest = resp.data.order;
+      else throw new Error(resp?.data?.error || "refresh failed");
+    } catch (e) {
+      try {
+        const fresh = await base44.entities.KitchenOrder.filter({ id: existingOrder.id });
+        if (fresh && fresh[0]) latest = fresh[0];
+      } catch (e2) { /* fall back to the in-memory copy */ }
+    }
 
     const addedAt = new Date().toISOString();
     const stamped = entries.map(e => ({ ...e, added_at: addedAt }));
