@@ -24,7 +24,7 @@ function detectAnomalies(customer, userActivities, redemptions) {
   const flags = [];
   const earned = customer.total_points_earned || 0;
   const balance = customer.points_balance || 0;
-  const redeemed = redemptions.filter(r => r.customer_email === customer.created_by).reduce((s, r) => s + (r.points_spent || 0), 0);
+  const redeemed = redemptions.filter(r => r.customer_email === customer.user_email).reduce((s, r) => s + (r.points_spent || 0), 0);
 
   // Check if balance > earned - redeemed (points inflation)
   if (balance > earned - redeemed + 5) {
@@ -52,8 +52,8 @@ function UserRow({ customer, activities, redemptions, rank, onAdjust }) {
   const [newBalance, setNewBalance] = useState(customer.points_balance || 0);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
-  const userActivities = activities.filter(a => a.user_email === customer.created_by);
-  const userRedemptions = redemptions.filter(r => r.customer_email === customer.created_by);
+  const userActivities = activities.filter(a => a.user_email === customer.user_email);
+  const userRedemptions = redemptions.filter(r => r.customer_email === customer.user_email);
   const anomalies = detectAnomalies(customer, userActivities, redemptions);
 
   const pointsBreakdown = {
@@ -74,7 +74,7 @@ function UserRow({ customer, activities, redemptions, rank, onAdjust }) {
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-[#5C4A3A] text-sm truncate">{customer.created_by}</span>
+            <span className="font-semibold text-[#5C4A3A] text-sm truncate">{customer.user_email}</span>
             {anomalies.length > 0 && <AlertTriangle className="h-3.5 w-3.5 text-red-500 flex-shrink-0" />}
           </div>
           <div className="flex items-center gap-2 mt-0.5">
@@ -261,7 +261,7 @@ export default function UsersLeaderboard({ customers, activities, redemptions, s
       await base44.entities.Customer.update(customer.id, { points_balance: newBalance });
       const delta = newBalance - oldBalance;
       await base44.entities.PointsAdjustment.create({
-        customer_email: customer.created_by,
+        customer_email: customer.user_email,
         customer_name: customer.display_name || "",
         old_balance: oldBalance,
         new_balance: newBalance,
@@ -286,13 +286,13 @@ export default function UsersLeaderboard({ customers, activities, redemptions, s
   const filtered = baseList
     .filter(c => {
       if (!flaggedOnly) return true;
-      const userActivities = activities.filter(a => a.user_email === c.created_by);
+      const userActivities = activities.filter(a => a.user_email === c.user_email);
       return detectAnomalies(c, userActivities, redemptions).length > 0;
     })
     .sort((a, b) => (b[sortBy] || 0) - (a[sortBy] || 0));
 
   const totalFlagged = customers.filter(c => {
-    const ua = activities.filter(a => a.user_email === c.created_by);
+    const ua = activities.filter(a => a.user_email === c.user_email);
     return detectAnomalies(c, ua, redemptions).length > 0;
   }).length;
 

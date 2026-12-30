@@ -23,8 +23,8 @@ function UserCard({ customer, userMap, deviceEmails, onSendNotif }) {
   const [notifForm, setNotifForm] = useState({ title: "", body: "" });
   const [sent, setSent] = useState(false);
 
-  const userInfo = userMap[customer.created_by] || {};
-  const hasDevice = deviceEmails.has(customer.user_email || customer.created_by);
+  const userInfo = userMap[customer.user_email] || {};
+  const hasDevice = deviceEmails.has(customer.user_email);
   const tier = customer.tier || "Bronze";
 
   const handleSend = async () => {
@@ -196,7 +196,7 @@ export default function UserExplorer({ onSendNotif }) {
 
   const filtered = customers.filter(c => {
     const email = c.user_email || c.created_by || "";
-    const name = (userMap[c.created_by]?.full_name || c.display_name || "").toLowerCase();
+    const name = (userMap[c.user_email]?.full_name || c.display_name || "").toLowerCase();
     const matchSearch = !search || name.includes(search.toLowerCase()) || email.toLowerCase().includes(search.toLowerCase());
     const matchTier = tierFilter === "all" || c.tier === tierFilter;
     const hasDevice = deviceEmails.has(email);

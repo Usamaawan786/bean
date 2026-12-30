@@ -173,28 +173,15 @@ export default function Community() {
 
   const createPostMutation = useMutation({
     mutationFn: async (postData) => {
-      // AI-powered content moderation
-      const moderationResult = await base44.integrations.Core.InvokeLLM({
-        prompt: `Analyze this community post for inappropriate content including hate speech, spam, profanity, threats, or harassment. 
-
-Post content: "${postData.content}"
-
-Respond with JSON indicating if the content is safe or should be flagged.`,
-        response_json_schema: {
-          type: "object",
-          properties: {
-            is_safe: { type: "boolean" },
-            confidence: { type: "string", enum: ["high", "medium", "low"] },
-            reason: { type: "string" }
-          }
-        }
-      });
+      // AI-powered content moderation, run server-side
+      const moderationRes = await base44.functions.invoke("moderateCommunityPost", { content: postData.content });
+      const moderationResult = moderationRes?.data || { is_safe: true, reason: null };
 
       const moderationStatus = moderationResult.is_safe ? "approved" : "flagged";
       const flaggedReason = moderationResult.is_safe ? null : moderationResult.reason;
 
       // Compute badges for this user from the customers cache
-      const myCustomer = customers.find(c => c.created_by === user.email || c.user_email === user.email);
+      const myCustomer = customers.find(c => c.user_email === user.email);
       const myBadges = getBadgesForCustomer(myCustomer);
 
       const { _mentionMap, ...cleanPostData } = postData;

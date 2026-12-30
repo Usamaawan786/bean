@@ -52,7 +52,7 @@ function DiscountRow({ customer, user: appUser, onMarkDiscount }) {
         onClick={() => setExpanded(v => !v)}
       >
         <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#D4C4B0] to-[#8B7355] flex items-center justify-center text-white font-bold text-sm flex-shrink-0">
-          {(appUser?.full_name || customer.created_by || "?").charAt(0).toUpperCase()}
+          {(appUser?.full_name || customer.user_email || "?").charAt(0).toUpperCase()}
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
@@ -60,7 +60,7 @@ function DiscountRow({ customer, user: appUser, onMarkDiscount }) {
             {isFM && <FMBadge />}
             {isEBA && <EBABadge />}
           </div>
-          <p className="text-xs text-[#8B7355] truncate">{customer.created_by}</p>
+          <p className="text-xs text-[#8B7355] truncate">{customer.user_email}</p>
         </div>
         <div className="flex items-center gap-3 flex-shrink-0">
           {isFM && (
@@ -211,9 +211,9 @@ export default function AdminRedemptions() {
     })
     .filter(c => {
       if (!searchFM) return true;
-      const u = userMap[c.created_by];
+      const u = userMap[c.user_email];
       const name = (u?.full_name || u?.display_name || "").toLowerCase();
-      return name.includes(searchFM.toLowerCase()) || (c.created_by || "").toLowerCase().includes(searchFM.toLowerCase());
+      return name.includes(searchFM.toLowerCase()) || (c.user_email || "").toLowerCase().includes(searchFM.toLowerCase());
     });
 
   const stats = {
@@ -345,7 +345,7 @@ export default function AdminRedemptions() {
             ) : (
               <div className="space-y-3">
                 {filteredCustomers.map(c => (
-                  <DiscountRow key={c.id} customer={c} user={userMap[c.created_by]} onMarkDiscount={handleMarkDiscount} />
+                  <DiscountRow key={c.id} customer={c} user={userMap[c.user_email]} onMarkDiscount={handleMarkDiscount} />
                 ))}
               </div>
             )}

@@ -101,7 +101,8 @@ export default async function(req) {
       effective_unit_cost: effectiveUnitCost,
       unit,
       notes: notes || '',
-      created_by: user.email
+      created_by: user.email,
+      created_by_name: user.full_name || user.display_name || ''
     });
     if (wasteLogId) {
       await base44.asServiceRole.entities.WasteLog.update(wasteLogId, { yield_conversion_id: record.id });

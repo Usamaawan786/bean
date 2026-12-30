@@ -151,13 +151,13 @@ export function detectAnomalies({ sales, redemptions, customers, pkrPerPoint }) 
   customers.forEach((c) => {
     const earned = c.total_points_earned || 0;
     const balance = c.points_balance || 0;
-    const redeemed = redeemedByEmail[c.user_email || c.created_by] || 0;
+    const redeemed = redeemedByEmail[c.user_email] || 0;
     if (balance > earned - redeemed + 2) {
       flags.push({
         severity: "high",
         icon: AlertTriangle,
         title: "Balance inflation",
-        detail: `${c.user_email || c.created_by}: balance ${balance} > earned ${earned} − redeemed ${redeemed}`,
+        detail: `${c.user_email}: balance ${balance} > earned ${earned} − redeemed ${redeemed}`,
         time: c.updated_date || c.created_date,
       });
     }

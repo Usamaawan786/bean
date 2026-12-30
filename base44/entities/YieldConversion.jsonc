@@ -44,6 +44,10 @@
     "created_by": {
       "type": "string",
       "description": "Email of the staff member who processed the batch"
+    },
+    "created_by_name": {
+      "type": "string",
+      "description": "Display name of the staff member who processed the batch (shown in the UI instead of an email)"
     }
   },
   "required": [

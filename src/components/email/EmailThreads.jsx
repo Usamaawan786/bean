@@ -40,13 +40,8 @@ export default function EmailThreads() {
         last_reply_at: new Date().toISOString()
       });
 
-      // Send actual email
-      await base44.integrations.Core.SendEmail({
-        to: thread.recipient_email,
-        subject: `Re: ${thread.subject}`,
-        body: message,
-        from_name: 'BEAN Support'
-      });
+      // Send actual email — server-side, with the recipient read from the stored thread
+      await base44.functions.invoke("sendEmailThreadReply", { threadId, body: message });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['email-threads'] });

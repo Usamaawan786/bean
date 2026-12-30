@@ -173,11 +173,11 @@ export default function AdminWhatsApp() {
   const getAudienceCount = (audience) => {
     if (audience === "all") return usersWithPhone.length;
     if (["Bronze", "Silver", "Gold", "Platinum"].includes(audience)) {
-      const emailsInTier = new Set(customers.filter(c => c.tier === audience).map(c => c.created_by));
+      const emailsInTier = new Set(customers.filter(c => c.tier === audience).map(c => c.user_email));
       return usersWithPhone.filter(u => emailsInTier.has(u.email)).length;
     }
     if (audience === "high_spenders") {
-      const highEmails = new Set(customers.filter(c => (c.total_spend_pkr || 0) >= 5000).map(c => c.created_by));
+      const highEmails = new Set(customers.filter(c => (c.total_spend_pkr || 0) >= 5000).map(c => c.user_email));
       return usersWithPhone.filter(u => highEmails.has(u.email)).length;
     }
     return "?";
@@ -219,26 +219,13 @@ export default function AdminWhatsApp() {
     if (!aiPrompt.trim()) return;
     setAiLoading(true);
     const audience = AUDIENCES.find(a => a.value === form.audience);
-    const result = await base44.integrations.Core.InvokeLLM({
-      prompt: `You are a WhatsApp marketing copywriter for "Bean" — a premium Pakistani coffee loyalty app.
-
-Write a short, friendly, high-converting WhatsApp message for the following campaign:
-- Campaign goal: ${aiPrompt}
-- Target audience: ${audience?.label} — ${audience?.desc}
-- Offer type: ${form.offer_type}
-
-Rules:
-- Use casual, warm tone (like a friend texting)
-- Use emojis naturally
-- Keep it under 200 words
-- Use {{name}} for personalisation
-- Use {{points}} if referencing their points balance
-- Use {{tier}} if referencing their tier
-- End with a clear call to action
-- Use bold via *asterisks* for key info
-- Do NOT include any markdown headers`,
+    const res = await base44.functions.invoke("generateWhatsAppCopy", {
+      goal: aiPrompt,
+      audienceLabel: audience?.label,
+      audienceDesc: audience?.desc,
+      offerType: form.offer_type,
     });
-    setForm(f => ({ ...f, message: result }));
+    setForm(f => ({ ...f, message: res?.data?.message || f.message }));
     setAiLoading(false);
   };
 

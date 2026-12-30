@@ -41,7 +41,7 @@ export default function Referral() {
         const referrers = await base44.entities.Customer.filter({ referral_code: refCode });
         if (referrers.length > 0) {
           const referrer = referrers[0];
-          await base44.entities.Customer.update(customers[0].id, { referred_by: referrer.created_by });
+          await base44.entities.Customer.update(customers[0].id, { referred_by: referrer.user_email });
           await base44.entities.Customer.update(referrer.id, {
             referral_count: (referrer.referral_count || 0) + 1
           });
@@ -68,7 +68,7 @@ export default function Referral() {
     }
   });
 
-  const userRank = topReferrers.findIndex(r => r.created_by === user?.email) + 1;
+  const userRank = topReferrers.findIndex(r => r.user_email === user?.email) + 1;
 
   const referralLink = customer?.referral_code 
     ? `https://bean.base44.app/Welcome?ref=${customer.referral_code}`
@@ -194,7 +194,7 @@ export default function Referral() {
 
             <div className="space-y-3">
               {topReferrers.slice(0, 5).map((referrer, index) => {
-                const isCurrentUser = referrer.created_by === user?.email;
+                const isCurrentUser = referrer.user_email === user?.email;
                 const medals = ["🥇", "🥈", "🥉"];
                 
                 return (
@@ -330,10 +330,10 @@ export default function Referral() {
                 >
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-full bg-[#F5EBE8] flex items-center justify-center text-[#8B7355] font-semibold">
-                      {c.created_by?.charAt(0).toUpperCase() || "?"}
+                      {c.user_email?.charAt(0).toUpperCase() || "?"}
                     </div>
                     <div>
-                      <div className="text-sm font-medium text-[#5C4A3A]">{c.created_by}</div>
+                      <div className="text-sm font-medium text-[#5C4A3A]">{c.user_email}</div>
                       <div className="text-xs text-[#C9B8A6]">
                         Joined {c.created_date && format(new Date(c.created_date), "MMM d, yyyy")}
                       </div>

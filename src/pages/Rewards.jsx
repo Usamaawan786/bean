@@ -65,12 +65,12 @@ export default function Rewards() {
 
   const leaderboardUserMap = leaderboardUsers.reduce((acc, u) => {acc[u.email] = u;return acc;}, {});
   const getLeaderboardName = (c) => {
-    const u = leaderboardUserMap[c.created_by];
-    return u?.display_name || u?.full_name || c.created_by?.split("@")[0] || "Coffee Lover";
+    const u = leaderboardUserMap[c.user_email];
+    return u?.display_name || u?.full_name || "Coffee Lover";
   };
 
   const topCustomers = allCustomers.slice(0, 10);
-  const userRank = allCustomers.findIndex((c) => c.created_by === user?.email) + 1;
+  const userRank = allCustomers.findIndex((c) => c.user_email === user?.email) + 1;
 
   const redeemMutation = useMutation({
     mutationFn: async (reward) => {
@@ -366,7 +366,7 @@ export default function Rewards() {
           <div className="space-y-2">
                 {topCustomers.slice(0, 3).map((c, i) => {
               const medals = ["🥇", "🥈", "🥉"];
-              const isMe = c.created_by === user?.email;
+              const isMe = c.user_email === user?.email;
               return (
                 <div key={c.id} className={`bg-white rounded-2xl border px-4 py-3 flex items-center gap-3 ${isMe ? "border-[#8B7355]" : "border-[#E8DED8]"}`}>
                       <span className="text-xl w-8 text-center">{medals[i]}</span>

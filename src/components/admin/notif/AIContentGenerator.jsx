@@ -40,39 +40,8 @@ export default function AIContentGenerator({ onApply }) {
     setSelectedIdx(null);
     setExpandedIdx(null);
     try {
-      const res = await base44.integrations.Core.InvokeLLM({
-        prompt: `You are a push notification copywriter for "Bean" — a premium specialty coffee shop in Lahore, Pakistan that's building a loyal community app before launch.
-
-Generate 3 different push notification variations for the following idea:
-Idea: "${idea}"
-Tone: ${tone}
-Context category: ${context}
-
-Rules:
-- Title: max 60 characters, catchy, use 1 relevant emoji
-- Body: max 180 characters, conversational, no salesy clichés, no "Buy now" or "Limited time offer" language
-- Keep it authentic and brand-consistent with a premium coffee community vibe
-- The app has: Points/Rewards, Flash Drops, Community posts, Leaderboard
-
-Output a JSON object with a "variations" array of 3 items, each with: title (string), body (string), deep_link (string — one of: /Home, /Rewards, /FlashDrops, /Community, /Leaderboard).`,
-        response_json_schema: {
-          type: "object",
-          properties: {
-            variations: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  title: { type: "string" },
-                  body: { type: "string" },
-                  deep_link: { type: "string" },
-                }
-              }
-            }
-          }
-        }
-      });
-      const variations = res?.variations || [];
+      const res = await base44.functions.invoke("generatePushCopy", { idea, tone, context });
+      const variations = res?.data?.variations || [];
       if (!variations.length) throw new Error("No variations returned");
       setResults(variations);
       setExpandedIdx(0);

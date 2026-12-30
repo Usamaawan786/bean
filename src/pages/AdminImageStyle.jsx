@@ -74,12 +74,13 @@ export default function AdminImageStyle() {
     if (!reference?.image_url) { toast.error("Pick a reference photo first"); return; }
     patch(p.id, { busy: true, error: null });
     try {
-      const res = await base44.integrations.Core.GenerateImage({
+      const res = await base44.functions.invoke("generateMenuItemImage", {
         prompt: STYLE_PROMPT,
-        existing_image_urls: [backup[p.id] || p.image_url, reference.image_url],
+        existing_image_urls: [backup[p.id] || p.image_url, reference.image_url].filter(Boolean),
       });
-      if (!res?.url) throw new Error("No image returned");
-      patch(p.id, { busy: false, url: res.url, applied: false });
+      const url = res?.data?.url;
+      if (!url) throw new Error("No image returned");
+      patch(p.id, { busy: false, url, applied: false });
     } catch (e) {
       patch(p.id, { busy: false, error: e?.message || "Generation failed" });
     }
@@ -132,10 +133,14 @@ export default function AdminImageStyle() {
     if (!reference?.image_url) { toast.error("Pick a reference photo first"); return; }
     patch(p.id, { busy: true, error: null });
     try {
-      const res = await base44.integrations.Core.GenerateImage({ prompt: newItemPrompt(p), existing_image_urls: [reference.image_url] });
-      if (!res?.url) throw new Error("No image returned");
-      await setImageEverywhere(p, res.url); // no previous photo, so nothing to lose — publish straight away
-      patch(p.id, { busy: false, url: res.url, applied: true });
+      const res = await base44.functions.invoke("generateMenuItemImage", {
+        prompt: newItemPrompt(p),
+        existing_image_urls: [reference.image_url].filter(Boolean),
+      });
+      const url = res?.data?.url;
+      if (!url) throw new Error("No image returned");
+      await setImageEverywhere(p, url); // no previous photo, so nothing to lose — publish straight away
+      patch(p.id, { busy: false, url, applied: true });
     } catch (e) {
       patch(p.id, { busy: false, error: e?.message || "Generation failed" });
     }

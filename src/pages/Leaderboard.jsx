@@ -65,14 +65,14 @@ export default function Leaderboard() {
 
   const userMap = users.reduce((acc, u) => { acc[u.email] = u; return acc; }, {});
   const getName = (c) => {
-    const u = userMap[c.created_by];
-    return u?.display_name || u?.full_name || c.created_by?.split("@")[0] || "Coffee Lover";
+    const u = userMap[c.user_email];
+    return u?.display_name || u?.full_name || "Coffee Lover";
   };
 
   const eligible = customers.filter((c) => !c.excluded_from_leaderboard);
   const top3 = eligible.slice(0, 3);
   const rest = eligible.slice(3);
-  const myRank = myCustomer ? eligible.findIndex((c) => c.created_by === myCustomer.created_by) + 1 : 0;
+  const myRank = myCustomer ? eligible.findIndex((c) => c.id === myCustomer.id) + 1 : 0;
 
   return (
     <div className="min-h-screen bg-[#F5F1ED]">
@@ -129,7 +129,7 @@ export default function Leaderboard() {
                     const c = top3[idx];
                     if (!c) return null;
                     const name = getName(c);
-                    const isMe = myCustomer?.created_by === c.created_by;
+                    const isMe = myCustomer?.id === c.id;
                     return (
                       <motion.div
                         key={rank}
@@ -166,7 +166,7 @@ export default function Leaderboard() {
                 {rest.map((c, i) => {
                   const rank = i + 4;
                   const name = getName(c);
-                  const isMe = myCustomer?.created_by === c.created_by;
+                  const isMe = myCustomer?.id === c.id;
                   return (
                     <motion.div
                       key={c.id}

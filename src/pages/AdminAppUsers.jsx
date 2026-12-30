@@ -57,7 +57,7 @@ export default function AdminAppUsers() {
 
   // Filter + sort
   let filtered = customers.filter(c => {
-    const email = c.user_email || c.created_by || "";
+    const email = c.user_email || "";
     const name = c.display_name || userByEmail[email]?.full_name || "";
     const matchSearch = !search || name.toLowerCase().includes(search.toLowerCase()) || email.toLowerCase().includes(search.toLowerCase());
     const matchTier = tierFilter === "All" || c.tier === tierFilter;
@@ -82,7 +82,7 @@ export default function AdminAppUsers() {
 
   function exportCSV() {
     const rows = customers.map(c => {
-      const email = c.user_email || c.created_by || '';
+      const email = c.user_email || '';
       const u = userByEmail[email] || {};
       const fullName = c.display_name || u.full_name || '';
       const nameParts = fullName.trim().split(' ');
@@ -208,7 +208,7 @@ export default function AdminAppUsers() {
           </div>
         ) : (
           filtered.map((customer, i) => {
-            const email = customer.user_email || customer.created_by;
+            const email = customer.user_email;
             const userRecord = userByEmail[email];
             const hasDevice = deviceEmailSet.has(email);
             return (
@@ -236,7 +236,7 @@ export default function AdminAppUsers() {
           <UserDetailDrawer
             customer={selectedUser.customer}
             userRecord={selectedUser.userRecord}
-            deviceTokens={deviceTokens.filter(d => d.user_email === (selectedUser.customer.user_email || selectedUser.customer.created_by))}
+            deviceTokens={deviceTokens.filter(d => d.user_email === selectedUser.customer.user_email)}
             onClose={() => setSelectedUser(null)}
           />
         )}

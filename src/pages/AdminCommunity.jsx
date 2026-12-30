@@ -78,7 +78,7 @@ export default function AdminCommunity() {
   });
 
   const customerByEmail = {};
-  customers.forEach(c => { if (c.created_by) customerByEmail[c.created_by] = c; });
+  customers.forEach(c => { if (c.user_email) customerByEmail[c.user_email] = c; });
 
   const officialEmail = "usamaameer309@gmail.com";
   const officialUser = allUsers.find(u => u.email === officialEmail);
@@ -191,7 +191,7 @@ export default function AdminCommunity() {
 
   const filteredCustomers = customers.filter(c => {
     if (!badgeSearch) return true;
-    const email = c.created_by || "";
+    const email = c.user_email || "";
     const u = allUsers.find(u => u.email === email);
     return email.toLowerCase().includes(badgeSearch.toLowerCase()) ||
       (u?.full_name || "").toLowerCase().includes(badgeSearch.toLowerCase());
@@ -319,7 +319,7 @@ export default function AdminCommunity() {
             {loadingCustomers ? (
               <div className="flex justify-center py-12"><Loader2 className="h-8 w-8 animate-spin text-[#8B7355]" /></div>
             ) : filteredCustomers.map(customer => {
-              const email = customer.created_by || "";
+              const email = customer.user_email || "";
               const u = allUsers.find(u => u.email === email);
               const displayName = u?.full_name || email;
               const badges = getBadgesForCustomerWithDefs(customer, badgeDefsMap);

@@ -30,7 +30,7 @@ export default function YieldHistoryList({ conversions, itemNames }) {
                   {rawName} → {procName}
                 </div>
                 <p className="text-xs text-[#8B7355] mt-0.5">
-                  {utcToPktDisplay(c.created_date)} · by {c.created_by || "—"}
+                  {utcToPktDisplay(c.created_date)} · by {c.created_by_name || "—"}
                 </p>
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">

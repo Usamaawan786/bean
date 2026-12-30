@@ -37,9 +37,9 @@ export default function CustomerDirectory() {
     const fromCustomers = customers.map((c) => ({
       id: `customer-${c.id}`,
       type: "customer",
-      name: c.display_name || c.created_by || "Unknown",
+      name: c.display_name || "Unknown",
       phone: c.phone || "",
-      email: c.user_email || c.created_by || "",
+      email: c.user_email || "",
       tier: c.tier,
       created_date: c.created_date,
     }));
