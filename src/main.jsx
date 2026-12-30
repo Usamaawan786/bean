@@ -1,5 +1,4 @@
-// Must stay the FIRST import: makes every time in the app server-correct Pakistan time.
-import '@/lib/pktClock.js'
+// App-wide Pakistan time + server clock is installed by /public/pkt-clock.js (index.html <head>).
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from '@/App.jsx'
