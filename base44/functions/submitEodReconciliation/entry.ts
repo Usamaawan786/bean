@@ -1,12 +1,18 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.40';
-import { applyStockDelta } from "../../shared/stockLedger.ts";
+import { roundQty } from "../../shared/stockLedger.ts";
 
 // Locks & submits the nightly EOD reconciliation.
-//  - Writes immutable Manual_Audit_Adjustment ledger entries for every non-zero
-//    variance (this also rolls today's actual closing into tomorrow's opening stock).
+//  - Writes Manual_Audit_Adjustment ledger entries for every non-zero variance
+//    (this also rolls today's actual closing into tomorrow's opening stock).
+//    Corrections are idempotent per audit date and item: the amount already
+//    booked for that day is read back first, so a retry only finishes what is
+//    missing and a re-post only applies the difference.
 //  - Persists an immutable EodReconciliation sheet (status = Locked).
 //  - If a sheet for the day is already Locked, a Manager PIN override is required
 //    to re-submit; otherwise editing is blocked.
+//  - Stock is moved in two batched calls (ledger rows, then balances) instead of
+//    one round trip per item, which used to exhaust the per-minute write limits
+//    partway through the sheet and leave it half applied.
 
 export default async function(req) {
   try {
@@ -33,25 +39,87 @@ export default async function(req) {
       }
     }
 
+    const auditNote = `EOD reconciliation ${date} — variance adjustment`;
+
+    // What this audit day has already corrected, in one read. Matching on the
+    // note keeps older adjustments (written before this fix) counted too.
+    const appliedRows = await base44.asServiceRole.entities.InventoryTransaction.filter({
+      transaction_type: 'Manual_Audit_Adjustment',
+      notes: { $regex: `EOD reconciliation ${date}` }
+    });
+    const appliedByItem = {};
+    for (const r of appliedRows) {
+      appliedByItem[r.inventory_item_id] = roundQty((appliedByItem[r.inventory_item_id] || 0) + (r.qty_change_base_unit || 0));
+    }
+
     let totalLoss = 0;
     let surplusAmount = 0;
     let shortageAmount = 0;
+
+    // Outstanding correction per item = this sheet's variance minus what is
+    // already booked for the day. Zero means the retry has nothing left to do.
+    const corrections = new Map();
     for (const l of lines) {
       totalLoss += l.financial_loss_value || 0;
       const amt = Math.abs(l.variance || 0) * (l.unit_cost || 0);
       if ((l.variance || 0) > 0) surplusAmount += amt;
       else if ((l.variance || 0) < 0) shortageAmount += amt;
-      if (l.variance && Math.abs(l.variance) > 0.0001) {
-        await applyStockDelta(base44, {
-          inventory_item_id: l.inventory_item_id,
-          qty_change_base_unit: l.variance,
-          transaction_type: 'Manual_Audit_Adjustment',
-          created_by: user.email,
-          notes: `EOD reconciliation ${date} — variance adjustment`
-        });
+
+      const itemId = l.inventory_item_id;
+      if (!itemId) continue;
+      const pending = corrections.get(itemId);
+      const already = roundQty((appliedByItem[itemId] || 0) + (pending?.delta || 0));
+      const delta = roundQty(roundQty(l.variance || 0) - already);
+      if (Math.abs(delta) > 0.0001) {
+        corrections.set(itemId, { delta: roundQty((pending?.delta || 0) + delta), unit_cost: l.unit_cost || 0 });
       }
     }
     totalLoss = Math.round(totalLoss * 100) / 100;
+
+    if (corrections.size > 0) {
+      const items = await base44.asServiceRole.entities.InventoryItem.list('-name', 3000);
+      const itemById = new Map(items.map(i => [i.id, i]));
+      const missing = [...corrections.keys()].filter(id => !itemById.has(id));
+      if (missing.length > 0) {
+        throw new Error('Inventory item no longer exists: ' + missing.join(', '));
+      }
+
+      const entries = [];
+      const stockUpdates = [];
+      for (const [itemId, c] of corrections) {
+        const item = itemById.get(itemId);
+        const after = roundQty((item.current_stock_base_qty || 0) + c.delta);
+        entries.push({
+          inventory_item_id: itemId,
+          transaction_type: 'Manual_Audit_Adjustment',
+          qty_change_base_unit: c.delta,
+          unit_cost_at_time: item.moving_average_cost || item.cost_per_base_unit || 0,
+          created_by: user.email,
+          is_negative_flag: after < 0,
+          notes: auditNote
+        });
+        stockUpdates.push({ id: itemId, current_stock_base_qty: after, is_negative_flag: after < 0 });
+      }
+
+      // Ledger rows first: they are what tells a retry the work is done. If the
+      // balance write then fails, the rows are removed so the retry applies them
+      // again rather than leaving stock uncorrected.
+      const createdIds = [];
+      for (let i = 0; i < entries.length; i += 500) {
+        const batch = await base44.asServiceRole.entities.InventoryTransaction.bulkCreate(entries.slice(i, i + 500));
+        for (const r of batch || []) if (r && r.id) createdIds.push(r.id);
+      }
+      try {
+        for (let i = 0; i < stockUpdates.length; i += 500) {
+          await base44.asServiceRole.entities.InventoryItem.bulkUpdate(stockUpdates.slice(i, i + 500));
+        }
+      } catch (e) {
+        if (createdIds.length > 0) {
+          await base44.asServiceRole.entities.InventoryTransaction.deleteMany({ id: { $in: createdIds } });
+        }
+        throw e;
+      }
+    }
 
     const payload = {
       audit_date: date,
