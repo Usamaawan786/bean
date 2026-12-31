@@ -283,14 +283,28 @@ Deno.serve(async (req) => {
     }
 
     // Deactivate invalid/expired tokens
+    // Best-effort cleanup: the push has already been delivered at this point, so a
+    // rate-limit error here must not fail the whole send (it used to mark delivered
+    // pushes as 'failed' and skip the in-app mirror). Capped per run; the rest are
+    // cleaned up on later sends.
     if (invalidTokens.length > 0) {
-      console.log(`Deactivating ${invalidTokens.length} invalid token(s)`);
-      for (const token of invalidTokens) {
+      const MAX_DEACTIVATE = 100;
+      console.log(`Deactivating up to ${MAX_DEACTIVATE} of ${invalidTokens.length} invalid token(s)`);
+      let deactivated = 0;
+      outer: for (const token of invalidTokens) {
         const records = allTokenRecords.filter(t => t.token === token && t.id);
         for (const record of records) {
-          await base44.asServiceRole.entities.DeviceToken.update(record.id, { is_active: false });
+          if (deactivated >= MAX_DEACTIVATE) break outer;
+          try {
+            await base44.asServiceRole.entities.DeviceToken.update(record.id, { is_active: false });
+            deactivated++;
+          } catch (e) {
+            console.error('Token deactivation stopped:', e?.message || e);
+            break outer;
+          }
         }
       }
+      console.log(`Deactivated ${deactivated} token record(s)`);
     }
 
     // Update PushNotification record if record-based
