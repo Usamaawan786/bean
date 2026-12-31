@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Badge } from "@/components/ui/badge";
 import { Plus, PackagePlus, AlertTriangle, Edit2, HelpCircle } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
+import BulkItemImport from "./BulkItemImport";
 
 function FieldLabel({ text, help }) {
   return (
@@ -97,7 +98,11 @@ export default function IngredientsTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        <BulkItemImport
+          existingNames={items.map(i => i.name)}
+          onImported={() => queryClient.invalidateQueries({ queryKey: ["inventory-items"] })}
+        />
         <Button onClick={openNew} className="bg-[#8B7355] hover:bg-[#6B5744]"><Plus className="h-4 w-4 mr-2" />Add Ingredient</Button>
       </div>
 
