@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.40';
 import { roundQty } from "../../shared/stockLedger.ts";
+import { isManagerPin, isManagerPinConfigured } from "../../shared/managerPin.ts";
 
 // Locks & submits the nightly EOD reconciliation.
 //  - Writes Manual_Audit_Adjustment ledger entries for every non-zero variance
@@ -26,15 +27,14 @@ export default async function(req) {
       return Response.json({ error: 'date and lines[] are required' }, { status: 400 });
     }
 
-    // Manager PIN is stored as a secret so it never appears in source code.
-    const expectedPin = Deno.env.get('MANAGER_PIN');
+    // Manager PINs are stored as secrets so they never appear in source code.
     const sheets = await base44.asServiceRole.entities.EodReconciliation.list("-audit_date", 50);
     const existing = sheets.find(s => s.audit_date === date);
     if (existing && existing.status === 'Locked') {
-      if (!expectedPin) {
+      if (!isManagerPinConfigured()) {
         return Response.json({ error: 'MANAGER_PIN not configured' }, { status: 500 });
       }
-      if (manager_pin !== expectedPin) {
+      if (!isManagerPin(manager_pin)) {
         return Response.json({ error: 'Sheet is locked. Manager PIN override required to re-submit.' }, { status: 403 });
       }
     }

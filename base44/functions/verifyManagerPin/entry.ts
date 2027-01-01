@@ -1,5 +1,5 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.74';
-import { constantTimeEqual } from '../../shared/webhookAuth.ts';
+import { isManagerPin, isManagerPinConfigured } from '../../shared/managerPin.ts';
 
 // Verifies the Manager PIN used to override (re-open) a locked EOD
 // reconciliation sheet. Constant-time comparison plus per-user attempt
@@ -17,8 +17,7 @@ export default async function (req) {
       return Response.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const expected = Deno.env.get('MANAGER_PIN');
-    if (!expected) {
+    if (!isManagerPinConfigured()) {
       return Response.json({ error: 'MANAGER_PIN not configured' }, { status: 500 });
     }
 
@@ -34,7 +33,7 @@ export default async function (req) {
 
     const body = await req.json().catch(() => ({}));
     const supplied = String(body.pin ?? '');
-    const ok = supplied.length > 0 && constantTimeEqual(supplied, expected);
+    const ok = isManagerPin(supplied);
 
     if (ok) {
       attempts.delete(user.id);
